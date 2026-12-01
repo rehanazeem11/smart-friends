@@ -3,3 +3,4 @@
 .env.local
 src-tauri/target/
 src-tauri/binaries/
+backups/
