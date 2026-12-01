@@ -6,6 +6,7 @@ const path = require('path');
 const bcrypt = require('bcryptjs');
 const cookieParser = require('cookie-parser');
 const rateLimit = require('express-rate-limit');
+const compression = require('compression');
 
 const Bill = require('./models/Bill');
 const Customer = require('./models/Customer');
@@ -33,6 +34,7 @@ if (allowedOrigins.length) {
     app.use(cors({ origin: allowedOrigins, credentials: true }));
 }
 
+app.use(compression()); // gzip responses; /api/bills is large
 app.use(express.json({ limit: '10mb' }));
 app.use(cookieParser());
 

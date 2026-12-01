@@ -2347,18 +2347,20 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
         // endpoints are skipped entirely — the arrays stay empty and every
         // consumer of them already guards on .length.
         const webMode = isWebMode();
+        // 10s covers a Render cold start; the 2500ms default often didn't.
+        const loadTimeout = { timeoutMs: 10000 };
         const [bills, customers, staff, expenses, inventory, activity, storeSettings, payments] = await Promise.all([
             // Bills is usually the largest payload, so it gets a longer timeout
-            // than the shared 2500ms default — otherwise it's the endpoint most
+            // than the other endpoints — otherwise it's the endpoint most
             // likely to trip the abort and disappear from the app.
-            apiGet('/bills', { timeoutMs: 12000 }).catch(e => { console.warn('Failed to load bills', e); return undefined; }),
-            apiGet('/customers').catch(e => { console.warn('Failed to load customers', e); return undefined; }),
-            webMode ? Promise.resolve(undefined) : apiGet('/staff').catch(e => { console.warn('Failed to load staff', e); return undefined; }),
-            webMode ? Promise.resolve(undefined) : apiGet('/expenses').catch(e => { console.warn('Failed to load expenses', e); return undefined; }),
-            webMode ? Promise.resolve(undefined) : apiGet('/inventory').catch(e => { console.warn('Failed to load inventory', e); return undefined; }),
-            webMode ? Promise.resolve(undefined) : apiGet('/activity').catch(e => { console.warn('Failed to load activity', e); return undefined; }),
-            apiGet('/settings/store_settings').catch(() => undefined),
-            apiGet('/payments').catch(e => { console.warn('Failed to load payments', e); return undefined; })
+            apiGet('/bills', { timeoutMs: 45000 }).catch(e => { console.warn('Failed to load bills', e); return undefined; }),
+            apiGet('/customers', loadTimeout).catch(e => { console.warn('Failed to load customers', e); return undefined; }),
+            webMode ? Promise.resolve(undefined) : apiGet('/staff', loadTimeout).catch(e => { console.warn('Failed to load staff', e); return undefined; }),
+            webMode ? Promise.resolve(undefined) : apiGet('/expenses', loadTimeout).catch(e => { console.warn('Failed to load expenses', e); return undefined; }),
+            webMode ? Promise.resolve(undefined) : apiGet('/inventory', loadTimeout).catch(e => { console.warn('Failed to load inventory', e); return undefined; }),
+            webMode ? Promise.resolve(undefined) : apiGet('/activity', loadTimeout).catch(e => { console.warn('Failed to load activity', e); return undefined; }),
+            apiGet('/settings/store_settings', loadTimeout).catch(() => undefined),
+            apiGet('/payments', loadTimeout).catch(e => { console.warn('Failed to load payments', e); return undefined; })
         ]);
 
         let anySucceeded = false;
@@ -3656,10 +3658,10 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
             try {
                 // Drain any writes that failed earlier (or were made while offline)
                 await flushOutbox();
-                const syncTimeout = { timeoutMs: 2500 };
+                const syncTimeout = { timeoutMs: 8000 };
                 // Bills is usually the largest payload, so it gets a longer
-                // timeout than the other endpoints' shared 2500ms budget.
-                const billsTimeout = { timeoutMs: 12000 };
+                // timeout than the other endpoints' shared 8000ms budget.
+                const billsTimeout = { timeoutMs: 45000 };
                 // Same web-mode skip as loadServerData: no staff/expenses/
                 // inventory/reports pages exist there, so don't poll them.
                 const webMode = isWebMode();
@@ -3698,7 +3700,7 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
                         payments: (payments || []).map(p => ({ id: p._id || p.id, updated: p.updatedAt || '' }))
                     });
 
-                    if (lastSyncHash && lastSyncHash !== currentHash) {
+                    if (lastSyncHash !== currentHash) {
                         console.log('Change detected in auto-sync. Redrawing active views...');
                         if (Array.isArray(bills)) { BILLS.length = 0; BILLS.push(...bills); }
                         if (Array.isArray(customers)) { CUSTOMERS.length = 0; CUSTOMERS.push(...customers); saveOfflineCustomers(); }
