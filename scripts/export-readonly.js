@@ -13,7 +13,7 @@ const mongoose = require('mongoose');
 const { EJSON } = mongoose.mongo.BSON;
 
 // Real collection names: Mongoose pluralizes model names 'Inventory' -> 'inventories', 'Staff' -> 'staffs'.
-const COLLECTIONS = ['bills', 'customers', 'payments', 'expenses', 'inventories', 'staffs', 'settings', 'counters'];
+const COLLECTIONS = ['bills', 'customers', 'payments', 'expenses', 'inventories', 'staffs', 'settings', 'counters', 'activities'];
 const VERCEL_LIMIT_BYTES = 4.5e6;
 const SERIES = { INV: /^INV-(\d+)$/, GST: /^GST-(\d+)$/ }; // same patterns as server.js
 
@@ -107,6 +107,11 @@ function build(data, counts) {
         .sort((a, b) => String(a.customerName || '').localeCompare(String(b.customerName || '')) || String(a.date || '').localeCompare(String(b.date || '')))
         .map(p => [p.customerName, p.customerId, p.date, p.amount, p.method, p.notes, p.createdBy, p.createdAt, idTime(p._id), p._id]);
 
+    // --- activities.csv (oldest first; _id order = insertion order)
+    const actRows = [...data.activities]
+        .sort((a, b) => String(a._id).localeCompare(String(b._id)))
+        .map(a => [idTime(a._id), a.timestamp, a.user, a.role, a.action, a.details, a._id]);
+
     // --- health report: bills
     report.push('', 'Newest 5 bills by _id:');
     [...bills].sort((a, b) => String(b._id).localeCompare(String(a._id))).slice(0, 5)
@@ -120,10 +125,11 @@ function build(data, counts) {
         const seq = counter ? counter.seq : undefined;
         const have = new Set(nums), gaps = [];
         for (let i = 1; i < max; i++) if (!have.has(i)) gaps.push(i);
-        report.push(`  ${series}: ${nums.length} bills, highest ${series}-${max}, counter seq=${seq === undefined ? 'MISSING' : seq}, gaps=${gaps.length}${gaps.length ? ' (' + gaps.slice(0, 20).join(', ') + (gaps.length > 20 ? ', ...' : '') + ')' : ''}`);
+        report.push(`  ${series}: ${nums.length} bills, highest ${series}-${max}, counter seq=${seq === undefined ? 'MISSING' : seq}, possible gaps=${gaps.length}${gaps.length ? ' (' + gaps.slice(0, 20).join(', ') + (gaps.length > 20 ? ', ...' : '') + ')' : ''}`);
         if (seq !== undefined && seq < max) warn(`${series} counter (${seq}) is below highest bill number (${max})`);
-        if (seq !== undefined && seq > max) warn(`${series} counter (${seq}) is above highest bill number (${max}): numbers ${max + 1}..${seq} were issued but those bills are not in the database (deleted or lost)`);
+        if (seq !== undefined && seq > max) warn(`${series} counter (${seq}) is above highest bill number (${max}): possibly missing ${max + 1}..${seq} (could also be a deleted bill or a failed save)`);
     }
+    report.push('  (gaps are possible, not definite: deleting a bill from the middle or a failed save also leaves one)');
     const other = bills.filter(b => !SERIES.INV.test(b.inv || '') && !SERIES.GST.test(b.inv || '')).length;
     if (other) report.push(`  ${other} bills have an invoice number outside INV-/GST-`);
     if (badItems.length) warn(`${badItems.length} bills have items that can't be parsed: ${badItems.slice(0, 10).join(', ')}`);
@@ -142,7 +148,8 @@ function build(data, counts) {
             'customers.csv': toCsv(['name', 'phone', 'email', 'gstin', 'bills', 'total_billed', 'paid_on_bills', 'outstanding', 'payments_recorded', 'last_bill_date', 'in_customers_collection'], custRows),
             'bills.csv': toCsv(['invoice', 'type', 'date', 'customer', 'phone', 'buyer_company', 'buyer_gstin', 'item_count', 'subtotal', 'discount', 'gst', 'total', 'paid', 'outstanding', 'status', 'created_by', 'created_at_field', 'created_from_id', '_id'], billRows),
             'bill-items.csv': toCsv(['invoice', 'customer', 'date', 'line', 'name', 'description', 'hsn', 'qty', 'unit', 'price', 'discount_percent', 'taxable_value', 'gst_rate', 'cgst', 'sgst', 'igst', 'amount'], itemRows),
-            'payments.csv': toCsv(['customer', 'customer_id', 'date', 'amount', 'method', 'notes', 'created_by', 'created_at_field', 'created_from_id', '_id'], payRows)
+            'payments.csv': toCsv(['customer', 'customer_id', 'date', 'amount', 'method', 'notes', 'created_by', 'created_at_field', 'created_from_id', '_id'], payRows),
+            'activities.csv': toCsv(['created_from_id', 'timestamp', 'user', 'role', 'action', 'details', '_id'], actRows)
         }
     };
 }
@@ -152,6 +159,12 @@ async function main() {
     await mongoose.connect(process.env.MONGODB_URI, { autoIndex: false, autoCreate: false });
     try {
         const db = mongoose.connection.db;
+        console.log('Connected to database: ' + db.databaseName);
+        console.log('All collections in it:');
+        const all = (await db.listCollections({}, { nameOnly: true }).toArray()).map(c => c.name).sort();
+        for (const name of all) console.log(`  ${name.padEnd(20)} ${await db.collection(name).countDocuments({})}`);
+        if (!all.length) console.log('  (none: wrong or empty database?)');
+        console.log('');
         const data = {}, counts = {};
         for (const c of COLLECTIONS) {
             data[c] = await db.collection(c).find({}).toArray();
@@ -181,7 +194,8 @@ function selfTest() {
         payments: [{ _id: id(), customerName: 'Ali, "A"', amount: 25, date: '2026-02-05' }],
         expenses: [], inventories: [],
         staffs: [{ _id: id(), name: 'S', password: 'secret-hash' }],
-        settings: [], counters: [{ _id: 'INV', seq: 3 }, { _id: 'GST', seq: 2 }]
+        settings: [], counters: [{ _id: 'INV', seq: 3 }, { _id: 'GST', seq: 2 }],
+        activities: [{ _id: id(), user: 'S', action: 'Deleted bill', details: 'INV-002, "x"' }]
     };
     const counts = Object.fromEntries(COLLECTIONS.map(c => [c, data[c].length]));
     const { report, files } = build(data, counts);
@@ -196,8 +210,9 @@ function selfTest() {
     assert(files['bills.csv'].includes('UNPARSEABLE'), 'bad items flagged in bills.csv');
     assert(!files['full-backup.json'].includes('secret-hash'), 'staff password dropped');
     assert(files['full-backup.json'].includes('"$oid"'), 'backup keeps ObjectId types');
-    assert(/INV: 2 bills, highest INV-3, counter seq=3, gaps=1 \(2\)/.test(text), 'INV gaps');
-    assert(/GST counter \(2\) is above highest bill number \(1\)/.test(text), 'GST counter warning');
+    assert(/INV: 2 bills, highest INV-3, counter seq=3, possible gaps=1 \(2\)/.test(text), 'INV gaps');
+    assert(/GST counter \(2\) is above highest bill number \(1\): possibly missing 2\.\.2/.test(text), 'GST counter warning');
+    assert(files['activities.csv'].includes(',S,,Deleted bill,"INV-002, ""x""",'), 'activities.csv');
     assert(/1 bills have items that can't be parsed: GST-001/.test(text), 'bad items warning');
     assert(/expenses is empty or missing/.test(text), 'empty collection warning');
     console.log('self-test passed');
