@@ -2339,6 +2339,58 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
 
     window._serverAvailable = false;
 
+    // Where auto-sync's next ?since= bills fetch starts. Memory only: a reload starts with a full fetch.
+    let billsCursor = null;
+
+    // GET /bills returns a plain array (older server, dev-server.js) or { bills, ... }.
+    function billsFrom(res) {
+        if (Array.isArray(res)) return res;
+        return res && Array.isArray(res.bills) ? res.bills : null;
+    }
+
+    // Invoice numbers with a PUT/DELETE still waiting in the outbox (read only).
+    function pendingBillInvs() {
+        const invs = new Set();
+        loadOutbox().forEach(e => {
+            if ((e.method === 'PUT' || e.method === 'DELETE') && typeof e.path === 'string' && e.path.startsWith('/bills/')) {
+                const raw = e.path.slice('/bills/'.length);
+                try { invs.add(decodeURIComponent(raw)); } catch (err) { invs.add(raw); }
+            }
+        });
+        return invs;
+    }
+
+    // Applies a ?since= response to BILLS; returns true if anything changed.
+    // knownIds = _ids in BILLS when the request was sent, so a bill created here
+    // while it was in flight isn't removed for missing from `ids`.
+    function mergeBillChanges(changed, ids, knownIds) {
+        const pending = pendingBillInvs();
+        const live = new Set(ids.map(String));
+        let didChange = false;
+        changed.forEach(nb => {
+            if (pending.has(nb.inv)) return;
+            let i = BILLS.findIndex(b => b._id && String(b._id) === String(nb._id));
+            if (i === -1 && nb.clientRequestId) i = BILLS.findIndex(b => b.clientRequestId === nb.clientRequestId);
+            if (i === -1) {
+                // Same spot the server's full list (sorted by createdAt, newest first) would give it.
+                const at = BILLS.findIndex(b => String(b.createdAt || '') < String(nb.createdAt || ''));
+                if (at === -1) BILLS.push(nb); else BILLS.splice(at, 0, nb);
+                didChange = true;
+            } else if (BILLS[i].updatedAt !== nb.updatedAt) {
+                BILLS[i] = nb;
+                didChange = true;
+            }
+        });
+        for (let i = BILLS.length - 1; i >= 0; i--) {
+            const b = BILLS[i];
+            if (b._id && !b._offline && knownIds.has(String(b._id)) && !live.has(String(b._id))) {
+                BILLS.splice(i, 1);
+                didChange = true;
+            }
+        }
+        return didChange;
+    }
+
     async function loadServerData() {
         // Each endpoint is fetched and caught independently so one slow/failed
         // request (bills is usually the largest payload) can't blank out the
@@ -2349,11 +2401,11 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
         const webMode = isWebMode();
         // 10s covers a Render cold start; the 2500ms default often didn't.
         const loadTimeout = { timeoutMs: 10000 };
-        const [bills, customers, staff, expenses, inventory, activity, storeSettings, payments] = await Promise.all([
+        const [billsRes, customers, staff, expenses, inventory, activity, storeSettings, payments] = await Promise.all([
             // Bills is usually the largest payload, so it gets a longer timeout
             // than the other endpoints — otherwise it's the endpoint most
             // likely to trip the abort and disappear from the app.
-            apiGet('/bills', { timeoutMs: 45000 }).catch(e => { console.warn('Failed to load bills', e); return undefined; }),
+            apiGet('/bills?withCursor=1', { timeoutMs: 45000 }).catch(e => { console.warn('Failed to load bills', e); return undefined; }),
             apiGet('/customers', loadTimeout).catch(e => { console.warn('Failed to load customers', e); return undefined; }),
             webMode ? Promise.resolve(undefined) : apiGet('/staff', loadTimeout).catch(e => { console.warn('Failed to load staff', e); return undefined; }),
             webMode ? Promise.resolve(undefined) : apiGet('/expenses', loadTimeout).catch(e => { console.warn('Failed to load expenses', e); return undefined; }),
@@ -2362,6 +2414,8 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
             apiGet('/settings/store_settings', loadTimeout).catch(() => undefined),
             apiGet('/payments', loadTimeout).catch(e => { console.warn('Failed to load payments', e); return undefined; })
         ]);
+        const bills = billsFrom(billsRes);
+        if (bills && !Array.isArray(billsRes)) billsCursor = billsRes.nextSince || null;
 
         let anySucceeded = false;
 
@@ -3628,6 +3682,7 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
     }
 
     let lastSyncHash = '';
+    let lastBillsHash = '';
     let isAutoSyncing = false;
     function startAutoSync() {
         // Tracked so visibilitychange can trigger an immediate cycle without
@@ -3665,8 +3720,11 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
                 // Same web-mode skip as loadServerData: no staff/expenses/
                 // inventory/reports pages exist there, so don't poll them.
                 const webMode = isWebMode();
-                const [bills, customers, staff, expenses, inventory, activity, storeSettings, payments, pricing] = await Promise.all([
-                    apiGet('/bills', billsTimeout).catch(() => null),
+                // No cursor yet (first load failed, or older server): full list as before.
+                const billsPath = billsCursor ? '/bills?since=' + encodeURIComponent(billsCursor) : '/bills?withCursor=1';
+                const knownBillIds = new Set(BILLS.filter(b => b._id).map(b => String(b._id)));
+                const [billsRes, customers, staff, expenses, inventory, activity, storeSettings, payments, pricing] = await Promise.all([
+                    apiGet(billsPath, billsTimeout).catch(() => null),
                     apiGet('/customers', syncTimeout).catch(() => null),
                     webMode ? Promise.resolve(null) : apiGet('/staff', syncTimeout).catch(() => null),
                     webMode ? Promise.resolve(null) : apiGet('/expenses', syncTimeout).catch(() => null),
@@ -3676,12 +3734,14 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
                     apiGet('/payments', syncTimeout).catch(() => null),
                     apiGet('/settings/pricing_db', syncTimeout).catch(() => null)
                 ]);
+                const bills = billsFrom(billsRes);
 
                 const serverOk = Array.isArray(bills) || Array.isArray(customers);
                 if (serverOk && !window._serverAvailable) {
                     window._serverAvailable = true;
                     console.log('Server connection restored!');
                     lastSyncHash = ''; // Force redraw on connection restore
+                    lastBillsHash = '';
                 } else if (!serverOk && window._serverAvailable) {
                     window._serverAvailable = false;
                 }
@@ -3689,8 +3749,19 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
                 if (serverOk) {
                     // Admin price edits reach every open device without a reload
                     if (pricing && typeof window.applyPricingSettings === 'function') window.applyPricingSettings(pricing);
+                    let billsChanged = false;
+                    if (bills) {
+                        if (Array.isArray(billsRes.ids)) {
+                            billsChanged = mergeBillChanges(bills, billsRes.ids, knownBillIds);
+                        } else {
+                            // Full list: same refill-on-change as before
+                            const billsHash = JSON.stringify(bills.map(b => ({ inv: b.inv, updated: b.updatedAt || b.lastUpdatedAt || '' })));
+                            if (billsHash !== lastBillsHash) { BILLS.length = 0; BILLS.push(...bills); billsChanged = true; }
+                            lastBillsHash = billsHash;
+                        }
+                        if (billsRes.nextSince) billsCursor = billsRes.nextSince;
+                    }
                     const currentHash = JSON.stringify({
-                        bills: (bills || []).map(b => ({ inv: b.inv, updated: b.updatedAt || b.lastUpdatedAt || '' })),
                         customers: (customers || []).map(c => ({ id: c._id || c.id, updated: c.updatedAt || '' })),
                         staff: (staff || []).map(s => ({ id: s._id || s.id, updated: s.updatedAt || '' })),
                         expenses: (expenses || []).map(e => ({ id: e._id || e.id, updated: e.updatedAt || '' })),
@@ -3702,7 +3773,6 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
 
                     if (lastSyncHash !== currentHash) {
                         console.log('Change detected in auto-sync. Redrawing active views...');
-                        if (Array.isArray(bills)) { BILLS.length = 0; BILLS.push(...bills); }
                         if (Array.isArray(customers)) { CUSTOMERS.length = 0; CUSTOMERS.push(...customers); saveOfflineCustomers(); }
                         if (Array.isArray(staff)) { STAFF.length = 0; STAFF.push(...staff); saveOfflineStaff(); }
                         if (Array.isArray(expenses)) { EXPENSE_ENTRIES.length = 0; EXPENSE_ENTRIES.push(...expenses); }
@@ -3713,9 +3783,8 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
                         if (storeSettings) { STORE_SETTINGS = { ...STORE_SETTINGS, ...storeSettings }; populateSettingsUI(); }
                         if (Array.isArray(inventory)) { INVENTORY_ITEMS.length = 0; INVENTORY_ITEMS.push(...inventory); }
                         if (Array.isArray(activity) && activity.length) { ACTIVITY_LOG.length = 0; ACTIVITY_LOG.push(...activity); }
-
-                        renderActivePageViews();
                     }
+                    if (billsChanged || lastSyncHash !== currentHash) renderActivePageViews();
                     lastSyncHash = currentHash;
                 }
             } catch(e) {

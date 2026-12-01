@@ -200,8 +200,22 @@ async function maybeRollbackCounter(inv) {
 // ============ BILLS ============
 app.get('/api/bills', async (req, res) => {
     try {
+        // 30s back from the request start so writes that were in flight aren't missed.
+        const nextSince = new Date(Date.now() - 30000).toISOString();
+        if (req.query.since !== undefined) {
+            const since = new Date(req.query.since);
+            if (typeof req.query.since !== 'string' || isNaN(since)) return res.status(400).json({ error: 'Invalid since' });
+            // _id (server clock) also catches new bills: on create, Mongoose copies updatedAt
+            // from the client's createdAt string, which can be hours old for outbox replays.
+            const sinceId = mongoose.Types.ObjectId.createFromTime(Math.floor(since.getTime() / 1000));
+            const [bills, ids] = await Promise.all([
+                Bill.find({ $or: [{ updatedAt: { $gte: since } }, { _id: { $gte: sinceId } }] }).lean(),
+                Bill.find({}, { _id: 1 }).lean()
+            ]);
+            return res.json({ bills, ids: ids.map(b => String(b._id)), nextSince });
+        }
         const bills = await Bill.find().sort({ createdAt: -1 }).lean();
-        res.json(bills);
+        res.json(req.query.withCursor ? { bills, nextSince } : bills);
     } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
