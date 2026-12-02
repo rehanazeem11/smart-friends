@@ -1476,10 +1476,13 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
                 rptTabs.querySelectorAll('button').forEach(b => b.classList.remove('active'));
                 btn.classList.add('active');
                 const key = btn.dataset.rpt;
-                ['counter','normal','gst','stock','expenses'].forEach(k => {
+                ['counter','normal','gst','stock','expenses','cust-statement','bulk-statements','cust-directory'].forEach(k => {
                     const panel = document.getElementById('rpt-panel-' + k);
                     if (panel) panel.style.display = (k === key) ? '' : 'none';
                 });
+                if (window.SFCustomerReportsUI && typeof window.SFCustomerReportsUI.onTabOpen === 'function') {
+                    window.SFCustomerReportsUI.onTabOpen(key);
+                }
             });
         });
     }
@@ -2045,6 +2048,8 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
         // Manual override (Settings > Server IP): accept either a bare LAN IP
         // (e.g. 192.168.1.5) or a full URL (e.g. a Render deployment URL).
         ? (/^https?:\/\//i.test(savedServerIp) ? savedServerIp.replace(/\/+$/, '') + '/api' : `http://${savedServerIp}:5000/api`)
+        : (window.SF_API_BASE)
+            ? window.SF_API_BASE
         : (window.location.port === '8080')
             // Static dev-server.js (frontend-only, port 8080) doesn't host the API —
             // it lives on the separate local server.js instance on port 5000.
@@ -4377,6 +4382,14 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
                 }
             };
         }
+        const statementBtn = document.getElementById('profileStatementBtn');
+        if (statementBtn) {
+            statementBtn.onclick = () => {
+                if (window.SFCustomerReportsUI && typeof window.SFCustomerReportsUI.openFromCustomerProfile === 'function') {
+                    window.SFCustomerReportsUI.openFromCustomerProfile(customerObj || { name, phone });
+                }
+            };
+        }
         const actionContainer = document.getElementById('profile-action-buttons');
         if (actionContainer) lucide.createIcons({ nodes: [actionContainer] });
 
@@ -4778,8 +4791,9 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
                 ${billsHtml}
             </div>
             
-            <div class="flex gap-2">
+            <div class="flex flex-wrap gap-2">
                 <button class="btn btn-secondary flex-1" onclick="window.printCustomerHistory()"><i data-lucide="printer" class="w-4 h-4"></i> Print History</button>
+                <button class="btn btn-secondary flex-1" onclick="window.downloadCustomerHistoryPDF()"><i data-lucide="file-down" class="w-4 h-4"></i> Download PDF</button>
                 <button class="btn btn-secondary flex-1" onclick="window.downloadCustomerHistoryCSV()"><i data-lucide="download" class="w-4 h-4"></i> Export CSV</button>
                 <button class="btn btn-primary" onclick="closeModal()">Close</button>
             </div>
@@ -4961,6 +4975,95 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
                 setTimeout(function() { document.body.removeChild(printFrame); }, 1000);
             }, 250);
         };
+    };
+
+    window.downloadCustomerHistoryPDF = function() {
+        if (!currentCustomerData || !window.SFStatementPDF) return;
+        const name = currentCustomerData.name;
+        const phone = currentCustomerData.phone || '';
+        const custObj = CUSTOMERS.find(c => (c.name || '').toLowerCase() === (name || '').toLowerCase()) || {};
+        const bills = (currentCustomerData.bills || []).map(cb => {
+            const full = BILLS.find(b => b.inv === cb.inv) || cb;
+            let items = full.items || [];
+            if (typeof items === 'string') {
+                try { items = JSON.parse(items); } catch (e) { items = []; }
+            }
+            const total = parseFloat(String(full.total).replace(/[^0-9.-]+/g, '')) || 0;
+            const paid = parseFloat(String(full.paid).replace(/[^0-9.-]+/g, '')) || 0;
+            const due = Math.max(0, total - paid);
+            return {
+                inv: full.inv,
+                date: full.date,
+                dateDisplay: full.dateDisplay || formatShortDate(full.date),
+                type: full.type || 'Normal',
+                discountAmount: parseFloat(full.discountAmount) || 0,
+                gst: parseFloat(full.gst) || 0,
+                total,
+                paid,
+                due,
+                items: items.map(it => ({
+                    name: it.name || 'Item',
+                    description: it.description || '',
+                    hsn: it.hsn || '',
+                    qty: parseFloat(it.qty) || 0,
+                    unit: it.unit || '',
+                    rate: parseFloat(it.price) || 0,
+                    discountPercent: parseFloat(it.discountPercent) || 0,
+                    gstRate: parseFloat(it.gstRate) || 0,
+                    amount: parseFloat(it.amount) || 0
+                }))
+            };
+        });
+        const totalBilled = bills.reduce((s, b) => s + b.total, 0);
+        const totalPaid = bills.reduce((s, b) => s + b.paid, 0);
+        const outstanding = bills.reduce((s, b) => s + b.due, 0);
+        const payments = (currentCustomerData.payments || []).map(p => ({
+            date: p.date || '',
+            dateDisplay: p.date ? formatShortDate(p.date) : 'Undated',
+            method: p.method || 'Cash',
+            notes: p.notes || '',
+            amount: parseFloat(p.amount) || 0,
+            runningBalance: null
+        }));
+        const stmt = {
+            customer: {
+                id: custObj._id || custObj.id || '',
+                name,
+                phone: custObj.phone || phone,
+                email: custObj.email || '',
+                address: (bills[0] && (bills[0].billTo || bills[0].buyerAddress)) || '',
+                gst: custObj.gst || '',
+                archived: Boolean(custObj.archived)
+            },
+            period: {
+                allTime: true,
+                fromDisplay: 'Beginning',
+                toDisplay: 'All Time',
+                generatedAt: new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) + ' IST'
+            },
+            summary: {
+                openingBalance: 0,
+                periodBilled: totalBilled,
+                periodTotalPayments: totalPaid,
+                closingOutstandingBalance: outstanding,
+                lifetimeTotalBilled: totalBilled,
+                lifetimeTotalPaid: totalPaid,
+                lifetimeOutstanding: outstanding,
+                totalInvoicesLifetime: bills.length
+            },
+            reconciliation: { limitations: [] },
+            bills,
+            payments,
+            directBillPayments: [],
+            undatedPayments: []
+        };
+        try {
+            const fn = window.SFStatementPDF.downloadStatementPDF(stmt, STORE_SETTINGS, LOGO_BASE64);
+            toast('Downloaded ' + fn, 'check-circle');
+        } catch (e) {
+            console.error(e);
+            toast('Failed to generate PDF', 'alert-circle');
+        }
     };
 
     window.downloadCustomerHistoryCSV = function() {
@@ -7429,4 +7532,17 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
             toast('Failed to download PDF', 'alert-circle');
         }
     }
+
+    window.SFAppContext = {
+        getApiBase: () => API_BASE,
+        getStoreSettings: () => STORE_SETTINGS,
+        getLogoBase64: () => LOGO_BASE64,
+        getCurrentUser: () => CURRENT_USER,
+        getCustomers: () => CUSTOMERS,
+        isWebMode,
+        toast,
+        openModal,
+        closeModal,
+        goto
+    };
     })();

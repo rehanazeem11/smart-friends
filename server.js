@@ -17,6 +17,7 @@ const Activity = require('./models/Activity');
 const Settings = require('./models/Settings');
 const Counter = require('./models/Counter');
 const Payment = require('./models/Payment');
+const createReportsRouter = require('./routes/reports');
 const { signToken, setAuthCookie, clearAuthCookie, requireAuth, requireAdmin } = require('./middleware/auth');
 
 const app = express();
@@ -583,6 +584,9 @@ app.put('/api/settings/:key', async (req, res) => {
         res.json(doc.value);
     } catch (e) { res.status(500).json({ error: e.message }); }
 });
+
+// ============ CUSTOMER STATEMENTS & REPORTING (admin-only, read-only) ============
+app.use('/api/reports', createReportsRouter());
 
 // ============ CONNECT & START ============
 const PORT = process.env.PORT || 5000;
