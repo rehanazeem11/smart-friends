@@ -1399,6 +1399,24 @@
                             </tbody>
                         </table>
                     </div>
+                    <div class="card mt-3 flex flex-wrap items-center justify-between gap-3" id="bills-pagination-bar" style="padding: 12px 18px">
+                        <div class="text-sm font-medium" id="bills-pagination-info" style="color: var(--text-muted)">Showing 0 of 0 bills</div>
+                        <div class="flex items-center gap-3">
+                            <div class="flex items-center gap-2">
+                                <label for="bills-page-size" class="text-xs font-semibold" style="color: var(--text-muted)">Rows:</label>
+                                <select class="select text-sm" id="bills-page-size" style="width: auto; padding: 6px 28px 6px 10px;">
+                                    <option value="25">25</option>
+                                    <option value="50" selected>50</option>
+                                    <option value="100">100</option>
+                                </select>
+                            </div>
+                            <div class="flex items-center gap-2">
+                                <button class="btn btn-secondary text-sm py-1.5 px-3" id="bills-prev-page" type="button">Prev</button>
+                                <span class="text-sm font-semibold tabular" id="bills-page-indicator">Page 1 of 1</span>
+                                <button class="btn btn-secondary text-sm py-1.5 px-3" id="bills-next-page" type="button">Next</button>
+                            </div>
+                        </div>
+                    </div>
                 </section>
 
                 <!-- ============ CUSTOMERS ============ -->
@@ -1433,6 +1451,15 @@
                     </div>
 
                     <div class="grid grid-cols-3 gap-4" id="customer-grid">
+                    </div>
+                    <div class="card mt-4 flex flex-wrap items-center justify-between gap-3" id="customers-pagination-bar" style="padding: 12px 18px">
+                        <div class="text-sm font-medium" id="customers-pagination-info" style="color: var(--text-muted)">Showing 0 of 0 customers</div>
+                        <div class="flex items-center gap-2">
+                            <span class="text-xs font-semibold mr-2" style="color: var(--text-muted)">24 / page</span>
+                            <button class="btn btn-secondary text-sm py-1.5 px-3" id="customers-prev-page" type="button">Prev</button>
+                            <span class="text-sm font-semibold tabular" id="customers-page-indicator">Page 1 of 1</span>
+                            <button class="btn btn-secondary text-sm py-1.5 px-3" id="customers-next-page" type="button">Next</button>
+                        </div>
                     </div>
                 </section>
 

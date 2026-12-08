@@ -200,6 +200,72 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
         });
     }
 
+    const DIRTY_PAGES = new Set(['dashboard', 'bills', 'customers', 'staff', 'expenses', 'inventory', 'reports', 'activity', 'gst-billing']);
+    const _iconSvgCache = new Map();
+
+    function sfIconHtml(name, cls = 'w-4 h-4', style = '') {
+        const key = `${name}|${cls}|${style}`;
+        if (_iconSvgCache.has(key)) return _iconSvgCache.get(key);
+        const styleAttr = style ? ` style="${style}"` : '';
+        if (typeof lucide !== 'undefined' && typeof document !== 'undefined') {
+            try {
+                const probe = document.createElement('span');
+                probe.innerHTML = `<i data-lucide="${name}" class="${cls}"${styleAttr}></i>`;
+                lucide.createIcons({ nodes: [probe] });
+                const rendered = probe.innerHTML;
+                if (rendered && rendered.includes('<svg')) {
+                    _iconSvgCache.set(key, rendered);
+                    return rendered;
+                }
+            } catch (e) {}
+        }
+        return `<i data-lucide="${name}" class="${cls}"${styleAttr}></i>`;
+    }
+
+    function getActivePageId() {
+        return document.querySelector('.page.active')?.id.replace('page-', '') || 'dashboard';
+    }
+
+    function markPagesDirty(...pages) {
+        const targets = pages.length ? pages : ['dashboard', 'bills', 'customers', 'staff', 'expenses', 'inventory', 'reports', 'activity', 'gst-billing'];
+        targets.forEach(p => DIRTY_PAGES.add(p));
+    }
+
+    function renderPageContent(pageId) {
+        if (pageId === 'reports' && typeof generateReport === 'function') {
+            if (typeof renderReportsFromBills === 'function') renderReportsFromBills();
+            else generateReport();
+        } else if (pageId === 'bills' && typeof renderBills === 'function') {
+            renderBills();
+        } else if (pageId === 'customers' && typeof renderCustomerGrid === 'function') {
+            renderCustomerGrid();
+        } else if (pageId === 'staff' && typeof renderStaffGrid === 'function') {
+            renderStaffGrid();
+        } else if (pageId === 'expenses' && typeof renderExpenseTable === 'function') {
+            renderExpenseTable();
+            if (typeof renderExpensesReport === 'function') renderExpensesReport();
+        } else if (pageId === 'inventory' && typeof renderInventoryTable === 'function') {
+            renderInventoryTable();
+        } else if (pageId === 'gst-billing' && typeof renderGstInvoicesList === 'function') {
+            renderGstInvoicesList();
+        } else if (pageId === 'activity' && typeof renderActivityLog === 'function') {
+            renderActivityLog();
+        } else if (pageId === 'dashboard') {
+            if (typeof renderDashboardRecentBills === 'function') renderDashboardRecentBills();
+            if (typeof updateDashboardStats === 'function') updateDashboardStats();
+            if (typeof renderDashboardLowStock === 'function') renderDashboardLowStock();
+        }
+        DIRTY_PAGES.delete(pageId);
+    }
+
+    function renderIfPageActive(pageId) {
+        if (getActivePageId() === pageId) {
+            renderPageContent(pageId);
+        } else {
+            DIRTY_PAGES.add(pageId);
+        }
+    }
+
     function goto(pageId) {
         if (isWebMode() && WEB_MODE_HIDDEN_PAGES.includes(pageId)) {
             pageId = 'new-bill';
@@ -215,6 +281,13 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
         if (pageId === 'new-bill') {
             const billDateEl = document.getElementById('billDate');
             if (billDateEl && !billDateEl.value) billDateEl.value = localDateStr(new Date());
+            if (DIRTY_PAGES.has('new-bill-suggestions')) {
+                if (typeof updateCustomerSuggestions === 'function') updateCustomerSuggestions();
+                DIRTY_PAGES.delete('new-bill-suggestions');
+            }
+        } else if (pageId === 'gst-billing' && DIRTY_PAGES.has('new-bill-suggestions')) {
+            if (typeof updateCustomerSuggestions === 'function') updateCustomerSuggestions();
+            DIRTY_PAGES.delete('new-bill-suggestions');
         }
 
         document.querySelectorAll('.mobile-nav-item').forEach(mn => mn.classList.remove('active'));
@@ -226,23 +299,8 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
             if (moreBtn) moreBtn.classList.add('active');
         }
 
-        if (pageId === 'reports' && typeof generateReport === 'function') {
-            generateReport();
-        } else if (pageId === 'bills' && typeof renderBills === 'function') {
-            renderBills();
-        } else if (pageId === 'customers' && typeof renderCustomerGrid === 'function') {
-            renderCustomerGrid();
-        } else if (pageId === 'staff' && typeof renderStaffGrid === 'function') {
-            renderStaffGrid();
-        } else if (pageId === 'expenses' && typeof renderExpenseTable === 'function') {
-            renderExpenseTable();
-            if (typeof renderExpensesReport === 'function') renderExpensesReport();
-        } else if (pageId === 'inventory' && typeof renderInventoryTable === 'function') {
-            renderInventoryTable();
-        } else if (pageId === 'dashboard') {
-            if (typeof renderDashboardRecentBills === 'function') renderDashboardRecentBills();
-            if (typeof updateDashboardStats === 'function') updateDashboardStats();
-            if (typeof renderDashboardLowStock === 'function') renderDashboardLowStock();
+        if (DIRTY_PAGES.has(pageId)) {
+            renderPageContent(pageId);
         }
 
         window.scrollTo(0,0);
@@ -1400,36 +1458,20 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
     /* ============================================================
        BILLS PAGE — Export CSV/PDF (search + filter wired once below)
     ============================================================ */
-    // Export CSV for Bills
-    const billBtns = document.querySelectorAll('#page-bills .page-header .btn');
-    billBtns.forEach(btn => {
-        const txt = btn.textContent.trim();
-        if (txt.includes('Export CSV')) btn.addEventListener('click', () => exportBillsCSV());
-        else if (txt.includes('Export PDF')) btn.addEventListener('click', () => toast('PDF report prepared — check your downloads', 'file-text'));
-    });
-
-    function exportBillsCSV() {
-        const headers = ['Bill #','Date','Customer','Type','Created By','Total','Paid','Status'];
-        const rows = [];
-        document.querySelectorAll('#page-bills tbody tr').forEach(tr => {
-            const cells = tr.querySelectorAll('td');
-            rows.push([
-                cells[0]?.textContent.trim(),
-                cells[1]?.textContent.trim(),
-                cells[2]?.textContent.trim(),
-                cells[3]?.textContent.trim(),
-                cells[4]?.textContent.trim(),
-                cells[5]?.textContent.trim(),
-                cells[6]?.textContent.trim(),
-                cells[7]?.textContent.trim(),
-            ]);
-        });
-        const csv = [headers, ...rows].map(r => r.map(c => `"${(c||'').replace(/"/g,'""')}"`).join(',')).join('\n');
-        const blob = new Blob([csv], { type: 'text/csv' });
-        const url  = URL.createObjectURL(blob);
-        const a    = document.createElement('a'); a.href=url; a.download='bills_export.csv'; a.click();
-        URL.revokeObjectURL(url);
-        toast('CSV downloaded');
+    function getBillExportRows() {
+        const list = typeof getFilteredBills === 'function' ? getFilteredBills() : BILLS.slice().reverse();
+        const isAdmin = CURRENT_USER && CURRENT_USER.role === 'admin';
+        const headers = ['Bill #', 'Date', 'Customer', 'Created By', 'Total', 'Paid', 'Status'];
+        const rows = list.map(b => [
+            b.inv || '',
+            formatShortDate(b.date),
+            b.customer || '',
+            b.createdBy || '',
+            '₹ ' + Number(b.total || 0).toLocaleString('en-IN'),
+            '₹ ' + Number(b.paid || 0).toLocaleString('en-IN'),
+            b.status && b.status.toLowerCase().includes('paid') ? 'Paid' : (b.status && b.status.toLowerCase().includes('partial') ? 'Partial' : 'Outstanding')
+        ]);
+        return { headers, rows, isAdmin };
     }
 
     /* ============================================================
@@ -1856,32 +1898,38 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
     }
 
     window.exportRptPDF = async function(type) {
-        var panelId = {counter:'rpt-panel-counter', normal:'rpt-panel-normal', gst:'rpt-panel-gst', stock:'rpt-panel-stock', expenses:'rpt-panel-expenses', bills:'bills-table'}[type];
-        var el = document.getElementById(panelId === 'bills-table' ? 'bills-table' : panelId);
-        var table = el;
-        if (table && table.tagName !== 'TABLE') table = table.querySelector('table');
-        if (!table) { toast('No data to export', 'alert-circle'); return; }
         var title = { counter:'Counter Sales Report', normal:'Normal Sales Report', gst:'GST Report', stock:'Stock Valuation', expenses:'Expenses Report', bills:'All Bills' }[type] || 'Report';
         var headers = [];
-        table.querySelectorAll('thead th').forEach(function(th) {
-            if (!th.classList.contains('admin-only-view') || (CURRENT_USER && CURRENT_USER.role === 'admin')) {
-                var t = th.textContent.trim();
-                if (t && t !== 'Actions') headers.push(t);
-            }
-        });
         var rows = [];
-        table.querySelectorAll('tbody tr').forEach(function(tr) {
-            if (tr.style.display === 'none') return;
-            var row = [];
-            tr.querySelectorAll('td').forEach(function(td) {
-                if (!td.classList.contains('admin-only-view') || (CURRENT_USER && CURRENT_USER.role === 'admin')) {
-                    var t = td.textContent.trim();
-                    if (td.querySelector('.bill-delete-btn')) return;
-                    row.push(t);
+        if (type === 'bills') {
+            var billExp = getBillExportRows();
+            headers = billExp.headers;
+            rows = billExp.rows;
+            if (!rows.length) { toast('No data to export', 'alert-circle'); return; }
+        } else {
+            var panelId = {counter:'rpt-panel-counter', normal:'rpt-panel-normal', gst:'rpt-panel-gst', stock:'rpt-panel-stock', expenses:'rpt-panel-expenses'}[type];
+            var table = document.getElementById(panelId);
+            if (table && table.tagName !== 'TABLE') table = table.querySelector('table');
+            if (!table) { toast('No data to export', 'alert-circle'); return; }
+            table.querySelectorAll('thead th').forEach(function(th) {
+                if (!th.classList.contains('admin-only-view') || (CURRENT_USER && CURRENT_USER.role === 'admin')) {
+                    var t = th.textContent.trim();
+                    if (t && t !== 'Actions') headers.push(t);
                 }
             });
-            if (row.length) rows.push(row);
-        });
+            table.querySelectorAll('tbody tr').forEach(function(tr) {
+                if (tr.style.display === 'none') return;
+                var row = [];
+                tr.querySelectorAll('td').forEach(function(td) {
+                    if (!td.classList.contains('admin-only-view') || (CURRENT_USER && CURRENT_USER.role === 'admin')) {
+                        var t = td.textContent.trim();
+                        if (td.querySelector('.bill-delete-btn')) return;
+                        row.push(t);
+                    }
+                });
+                if (row.length) rows.push(row);
+            });
+        }
         try {
             if (window.SFVendorLoader) await window.SFVendorLoader.ensurePdfLibs();
             var jsPDF = window.jspdf.jsPDF;
@@ -1909,15 +1957,22 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
     };
 
     window.exportRptCSV = function(type) {
-        const panelId = {counter:'rpt-panel-counter', normal:'rpt-panel-normal', gst:'rpt-panel-gst', stock:'rpt-panel-stock', expenses:'rpt-panel-expenses', bills:'page-bills'}[type];
-        const panel = document.getElementById(panelId);
-        if (!panel) { toast('Export failed', 'alert-circle'); return; }
-        const table = panel.querySelector('table');
-        if (!table) { toast('No data to export', 'alert-circle'); return; }
-        const headers = [...table.querySelectorAll('thead th')].map(th => th.textContent.trim());
-        const rows = [...table.querySelectorAll('tbody tr')].map(tr =>
-            [...tr.querySelectorAll('td')].map(td => td.textContent.trim()));
-        const csv = [headers, ...rows].map(r => r.map(c => `"${c.replace(/"/g,'""')}"`).join(',')).join('\n');
+        let headers, rows;
+        if (type === 'bills') {
+            const billExp = getBillExportRows();
+            headers = billExp.headers;
+            rows = billExp.rows;
+        } else {
+            const panelId = {counter:'rpt-panel-counter', normal:'rpt-panel-normal', gst:'rpt-panel-gst', stock:'rpt-panel-stock', expenses:'rpt-panel-expenses'}[type];
+            const panel = document.getElementById(panelId);
+            if (!panel) { toast('Export failed', 'alert-circle'); return; }
+            const table = panel.querySelector('table');
+            if (!table) { toast('No data to export', 'alert-circle'); return; }
+            headers = [...table.querySelectorAll('thead th')].map(th => th.textContent.trim());
+            rows = [...table.querySelectorAll('tbody tr')].map(tr =>
+                [...tr.querySelectorAll('td')].map(td => td.textContent.trim()));
+        }
+        const csv = [headers, ...rows].map(r => r.map(c => `"${String(c || '').replace(/"/g,'""')}"`).join(',')).join('\n');
         const blob = new Blob([csv], { type:'text/csv' });
         const url  = URL.createObjectURL(blob);
         const a    = document.createElement('a'); a.href=url; a.download=`${type}_report.csv`; a.click();
@@ -2398,6 +2453,7 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
                 didChange = true;
             }
         }
+        if (didChange) invalidateBillsIndex();
         return didChange;
     }
 
@@ -2479,6 +2535,7 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
             console.error('Unable to reach server on any endpoint — using offline mode');
         }
         populateSettingsUI();
+        return Array.isArray(bills);
     }
 
     function populateSettingsUI() {
@@ -2515,29 +2572,144 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
         }
     }
 
+    let _billsByCustomerMap = new Map();
+    let _billsMapVersion = -1;
+    let _billsDataVersion = 0;
+
+    function invalidateBillsIndex() {
+        _billsDataVersion++;
+    }
+
+    function getBillsCustomerMap() {
+        if (_billsMapVersion === _billsDataVersion) return _billsByCustomerMap;
+        const map = new Map();
+        for (let i = 0; i < BILLS.length; i++) {
+            const b = BILLS[i];
+            const key = (b.customer || '').toLowerCase();
+            let list = map.get(key);
+            if (!list) { list = []; map.set(key, list); }
+            list.push(b);
+        }
+        _billsByCustomerMap = map;
+        _billsMapVersion = _billsDataVersion;
+        return map;
+    }
+
+    function getBillsForCustomer(name, phone) {
+        const candidates = getBillsCustomerMap().get((name || '').toLowerCase()) || [];
+        const custPhone = (phone || '').replace(/\s/g, '');
+        if (!custPhone) return candidates;
+        return candidates.filter(b => !b.phone || b.phone.replace(/\s/g, '') === custPhone);
+    }
+
+    let billsCurrentPage = 1;
+    let billsPageSize = 50;
+
+    function getFilteredBills() {
+        const q = (document.getElementById('bill-search-input')?.value || '').toLowerCase().trim();
+        const s = (document.getElementById('bill-status-select')?.value || 'all').toLowerCase();
+        const dateMode = document.getElementById('bill-date-mode')?.value || 'all';
+        const specDate = document.getElementById('bill-filter-date')?.value || '';
+        const startDate = document.getElementById('bill-filter-start')?.value || '';
+        const endDate = document.getElementById('bill-filter-end')?.value || '';
+        const specMonth = document.getElementById('bill-filter-month')?.value || '';
+
+        const out = [];
+        for (let i = BILLS.length - 1; i >= 0; i--) {
+            const b = BILLS[i];
+            const rowStatus = (b.status || 'Outstanding').toLowerCase();
+            if (s && s !== 'all' && rowStatus !== s) continue;
+
+            const rawDate = b.date || '';
+            if (dateMode === 'single' && specDate && rawDate !== specDate) continue;
+            if (dateMode === 'range' && ((startDate && rawDate < startDate) || (endDate && rawDate > endDate))) continue;
+            if (dateMode === 'month' && specMonth && !rawDate.startsWith(specMonth)) continue;
+
+            if (q) {
+                const statusLabel = rowStatus.includes('paid') ? 'paid' : (rowStatus.includes('partial') ? 'partial' : 'outstanding');
+                const hay = `${b.inv || ''} ${formatShortDate(b.date)} ${b.customer || ''} ${b.createdBy || ''} ${Number(b.total || 0).toLocaleString('en-IN')} ${Number(b.paid || 0).toLocaleString('en-IN')} ${statusLabel}`.toLowerCase();
+                if (!hay.includes(q)) continue;
+            }
+            out.push(b);
+        }
+        return out;
+    }
+
+    function ensureBillsTbodyDelegation(tbody) {
+        if (!tbody || tbody.dataset.sfDelegated === '1') return;
+        tbody.dataset.sfDelegated = '1';
+        tbody.addEventListener('click', e => {
+            const editBtn = e.target.closest('.bill-edit-btn');
+            if (editBtn) {
+                e.stopPropagation();
+                window.openEditBill(editBtn.dataset.inv);
+                return;
+            }
+            const delBtn = e.target.closest('.bill-delete-btn');
+            if (delBtn) {
+                e.stopPropagation();
+                window.deleteBill(delBtn.dataset.inv);
+                return;
+            }
+            const tr = e.target.closest('tr.bill-row');
+            if (tr && tr.dataset.inv) {
+                window.openBillDetailsByName(tr.dataset.inv);
+            }
+        });
+    }
+
     function renderBills() {
         const tbody = document.getElementById('bills-tbody');
         if (!tbody) return;
+        ensureBillsTbodyDelegation(tbody);
+
+        const filtered = getFilteredBills();
+        const totalCount = filtered.length;
+        const totalPages = Math.max(1, Math.ceil(totalCount / billsPageSize));
+        if (billsCurrentPage > totalPages) billsCurrentPage = totalPages;
+        if (billsCurrentPage < 1) billsCurrentPage = 1;
+
+        const startIdx = (billsCurrentPage - 1) * billsPageSize;
+        const pageItems = filtered.slice(startIdx, startIdx + billsPageSize);
+
+        const infoEl = document.getElementById('bills-pagination-info');
+        const indEl = document.getElementById('bills-page-indicator');
+        const prevBtn = document.getElementById('bills-prev-page');
+        const nextBtn = document.getElementById('bills-next-page');
+        if (infoEl) {
+            infoEl.textContent = totalCount
+                ? `Showing ${startIdx + 1}–${startIdx + pageItems.length} of ${totalCount} bills`
+                : 'Showing 0 bills';
+        }
+        if (indEl) indEl.textContent = `Page ${billsCurrentPage} of ${totalPages}`;
+        if (prevBtn) prevBtn.disabled = billsCurrentPage <= 1;
+        if (nextBtn) nextBtn.disabled = billsCurrentPage >= totalPages;
+
         tbody.innerHTML = '';
         if (!BILLS.length) {
             tbody.innerHTML = '<tr><td colspan="8" class="text-center" style="color: var(--text-muted)">No bills yet. Create a new bill to populate this list.</td></tr>';
             return;
         }
-        BILLS.slice().reverse().forEach(b => {
+        if (!pageItems.length) {
+            tbody.innerHTML = '<tr><td colspan="8" class="text-center" style="color: var(--text-muted)">No bills match current filters.</td></tr>';
+            return;
+        }
+
+        const pencilSvg = sfIconHtml('pencil', 'w-4 h-4', 'color:var(--primary)');
+        const trashSvg = sfIconHtml('trash-2', 'w-4 h-4', 'color:var(--rose)');
+        const frag = document.createDocumentFragment();
+        const isStaffMode = document.body.classList.contains('role-staff');
+
+        for (let i = 0; i < pageItems.length; i++) {
+            const b = pageItems[i];
             const tr = document.createElement('tr');
             tr.className = 'bill-row';
             tr.dataset.inv = b.inv;
-            tr.dataset.customer = b.customer;
-            tr.dataset.date = formatShortDate(b.date);
-            tr.dataset.rawDate = b.date || '';
-            tr.dataset.type = b.type || 'Normal';
-            tr.dataset.by = b.createdBy || '';
-            tr.dataset.total = b.total || 0;
-            tr.dataset.paid = b.paid || 0;
             tr.dataset.status = b.status || 'Outstanding';
-            tr.dataset.items = JSON.stringify(b.items || []);
             tr.style.cursor = 'pointer';
-            const statusBadge = b.status && b.status.toLowerCase().includes('paid') ? '<span class="badge badge-paid">Paid</span>' : (b.status && b.status.toLowerCase().includes('partial') ? '<span class="badge badge-partial">Partial</span>' : '<span class="badge badge-outstanding">Outstanding</span>');
+            const st = (b.status || '').toLowerCase();
+            const statusBadge = st.includes('paid') ? '<span class="badge badge-paid">Paid</span>' : (st.includes('partial') ? '<span class="badge badge-partial">Partial</span>' : '<span class="badge badge-outstanding">Outstanding</span>');
+            const adminStyle = isStaffMode ? 'display:none;white-space:nowrap' : 'white-space:nowrap';
             tr.innerHTML = `<td class="font-mono font-bold" style="color: var(--primary)">${b.inv}</td>
       <td style="color: var(--text-muted)">${formatShortDate(b.date)}</td>
       <td class="font-semibold">${b.customer}</td>
@@ -2545,12 +2717,10 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
       <td class="tabular font-bold" style="text-align:right">₹ ${Number(b.total).toLocaleString('en-IN')}</td>
       <td class="tabular" style="text-align:right">₹ ${Number(b.paid).toLocaleString('en-IN')}</td>
       <td>${statusBadge}</td>
-      <td class="admin-only-view" style="white-space:nowrap"><button class="btn btn-ghost p-1 rounded" title="Edit bill" onclick="event.stopPropagation();window.openEditBill('${b.inv}')"><i data-lucide="pencil" class="w-4 h-4" style="color:var(--primary)"></i></button><button class="btn btn-ghost p-1 rounded bill-delete-btn" title="Delete bill" onclick="event.stopPropagation();deleteBill('${b.inv}')"><i data-lucide="trash-2" class="w-4 h-4" style="color:var(--rose)"></i></button></td>`;
-            tr.addEventListener('click', () => window.openBillDetailsByName(b.inv));
-            tbody.appendChild(tr);
-        });
-        if (typeof lucide !== 'undefined') lucide.createIcons({ nodes: [tbody] });
-        if (typeof window.filterBills === 'function') window.filterBills();
+      <td class="admin-only-view" style="${adminStyle}"><button class="btn btn-ghost p-1 rounded bill-edit-btn" data-inv="${b.inv}" title="Edit bill">${pencilSvg}</button><button class="btn btn-ghost p-1 rounded bill-delete-btn" data-inv="${b.inv}" title="Delete bill">${trashSvg}</button></td>`;
+            frag.appendChild(tr);
+        }
+        tbody.appendChild(frag);
     }
 
     window.deleteBill = async function(inv) {
@@ -2569,7 +2739,8 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
         }
 
         BILLS.splice(idx, 1);
-        try { localStorage.setItem('fp_bills_offline', JSON.stringify(BILLS.filter(function(b) { return b._offline; }))); } catch(e) {}
+        invalidateBillsIndex();
+        scheduleOfflineBillsSave();
         await syncWrite('DELETE', '/bills/' + inv);
 
         if (currentCustomerData && currentCustomerData.bills) {
@@ -2579,11 +2750,11 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
             renderLedger();
         }
 
-        renderBills();
-        renderReportsFromBills();
-        renderCustomerGrid();
-        if (typeof renderDashboardRecentBills === 'function') renderDashboardRecentBills();
-        if (typeof updateDashboardStats === 'function') updateDashboardStats();
+        renderIfPageActive('bills');
+        renderIfPageActive('reports');
+        renderIfPageActive('customers');
+        renderIfPageActive('dashboard');
+        renderIfPageActive('gst-billing');
         logActivity('Bill Deleted', 'Deleted <span class="font-mono font-bold" style="color:var(--primary)">' + inv + '</span> for ' + (bill.customer || '') + ' · ₹ ' + Math.round(Number(bill.total) || 0).toLocaleString('en-IN'));
         toast('Bill ' + inv + ' deleted', 'check-circle');
     };
@@ -2807,16 +2978,17 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
         }
         const created = await apiPost('/bills', bill, { timeoutMs: 2500 });
         BILLS.push(created);
-        // Immediate critical render only (bills table)
-        renderBills();
-        // Defer non-critical updates so UI stays responsive
+        invalidateBillsIndex();
+        scheduleOfflineBillsSave();
+        markPagesDirty('bills', 'customers', 'reports', 'dashboard', 'gst-billing');
+        // Render only active page immediately
+        renderIfPageActive(getActivePageId());
         setTimeout(async () => {
             try { await ensureCustomerExists(created.customer, created.phone); } catch(e){ console.error('ensureCustomerExists error', e); }
-            renderCustomerGrid();
             updateReportStaffOptions();
-            renderReportsFromBills();
-            if (typeof renderDashboardRecentBills === 'function') renderDashboardRecentBills();
-            if (typeof updateDashboardStats === 'function') updateDashboardStats();
+            renderIfPageActive('customers');
+            renderIfPageActive('reports');
+            renderIfPageActive('dashboard');
         }, 0);
         return created;
     }
@@ -2933,14 +3105,25 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
         } catch (e) { console.error('loadOfflineExpenses', e); }
     }
 
+    let _offlineBillsSaveTimer = null;
+    function scheduleOfflineBillsSave() {
+        if (_offlineBillsSaveTimer) clearTimeout(_offlineBillsSaveTimer);
+        _offlineBillsSaveTimer = setTimeout(() => {
+            _offlineBillsSaveTimer = null;
+            saveOfflineBills();
+        }, 150);
+    }
+
     function saveOfflineBills() {
         try {
             localStorage.setItem('fp_bills_offline', JSON.stringify(BILLS));
         } catch (e) { console.error('saveOfflineBills', e); }
     }
 
-    function loadOfflineBills() {
+    function loadOfflineBills(serverBillsLoaded) {
         try {
+            const existingInvs = new Set(BILLS.map(b => b.inv));
+            let mergedAny = false;
             const keys = ['fp_bills_offline', 'fp_bills', 'fp_bills_backup'];
             keys.forEach(k => {
                 const s = localStorage.getItem(k);
@@ -2948,12 +3131,16 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
                 const arr = JSON.parse(s);
                 if (!Array.isArray(arr)) return;
                 arr.forEach(b => {
-                    if (b && b.inv && !BILLS.find(ex => ex.inv === b.inv)) {
+                    if (b && b.inv && !existingInvs.has(b.inv)) {
+                        existingInvs.add(b.inv);
                         BILLS.push(b);
+                        mergedAny = true;
                     }
                 });
             });
-            saveOfflineBills();
+            if (mergedAny) invalidateBillsIndex();
+            // Only serialize full offline snapshot when server delivered fresh bills or offline entries merged
+            if (serverBillsLoaded || mergedAny) scheduleOfflineBillsSave();
         } catch (e) { console.error('loadOfflineBills', e); }
     }
 
@@ -2969,13 +3156,16 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
             if (!s) return;
             const arr = JSON.parse(s);
             if (!Array.isArray(arr)) return;
+            const existingNames = new Set(CUSTOMERS.map(c => (c.name || '').toLowerCase()));
             let dirty = false;
             arr.forEach(c => {
                 if (!c.id && !c._id) {
                     c.id = 'cust_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
                     dirty = true;
                 }
-                if (!CUSTOMERS.find(ex => (ex.name || '').toLowerCase() === (c.name || '').toLowerCase())) {
+                const key = (c.name || '').toLowerCase();
+                if (!existingNames.has(key)) {
+                    existingNames.add(key);
                     CUSTOMERS.push(c);
                 }
             });
@@ -3023,28 +3213,43 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
 
     function addBill(b) {
         BILLS.push(b);
+        invalidateBillsIndex();
         if (b._offline) saveOfflineBill(b);
+        else scheduleOfflineBillsSave();
         // Ensure customer exists locally (non-blocking)
         ensureCustomerExists(b.customer, b.phone).then(() => {
-            renderCustomerGrid();
+            renderIfPageActive('customers');
         }).catch(e => { console.error('ensureCustomerExists error', e); });
-        renderBills();
-        renderReportsFromBills();
+        markPagesDirty('bills', 'reports', 'dashboard', 'gst-billing');
+        renderIfPageActive('bills');
+        renderIfPageActive('reports');
         updateReportStaffOptions();
-        if (typeof renderDashboardRecentBills === 'function') renderDashboardRecentBills(); if (typeof updateDashboardStats === 'function') updateDashboardStats();
+        renderIfPageActive('dashboard');
     }
 
+    let customersCurrentPage = 1;
+    const CUSTOMERS_PAGE_SIZE = 24;
+
     function buildCustomerCard(customer) {
-        const custPhone = (customer.phone || '').replace(/\s/g,'');
-        const bills = BILLS.filter(b => {
-            if ((b.customer || '').toLowerCase() !== (customer.name || '').toLowerCase()) return false;
-            if (custPhone && b.phone) return b.phone.replace(/\s/g,'') === custPhone;
-            return true;
-        });
-        const lifetime = bills.reduce((sum, bill) => sum + (parseFloat(bill.total) || 0), 0);
-        const outstanding = bills.reduce((sum, bill) => sum + Math.max(0, (parseFloat(bill.total) || 0) - (parseFloat(bill.paid) || 0)), 0);
+        const bills = getBillsForCustomer(customer.name, customer.phone);
+        let lifetime = 0;
+        let outstanding = 0;
+        let latestBill = null;
+        let latestTs = -Infinity;
+        for (let i = 0; i < bills.length; i++) {
+            const bill = bills[i];
+            const t = parseFloat(bill.total) || 0;
+            const p = parseFloat(bill.paid) || 0;
+            lifetime += t;
+            if (t - p > 0) outstanding += (t - p);
+            const ts = bill.date ? new Date(bill.date).getTime() : NaN;
+            if (!latestBill || (!isNaN(ts) && ts > latestTs)) {
+                latestBill = bill;
+                if (!isNaN(ts)) latestTs = ts;
+            }
+        }
         const orders = bills.length;
-        const last = bills.length ? formatShortDate(bills.reduce((latest, bill) => new Date(bill.date) > new Date(latest.date) ? bill : latest, bills[0]).date) : '—';
+        const last = latestBill ? formatShortDate(latestBill.date) : '—';
         const card = document.createElement('div');
         card.className = 'customer-card';
         card.dataset.cname = customer.name;
@@ -3053,14 +3258,16 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
         card.dataset.coutstanding = outstanding.toLocaleString('en-IN');
         card.dataset.corders = orders;
         card.dataset.clast = last;
-        card.dataset.cbills = JSON.stringify(bills.map(b => ({ inv: b.inv, date: b.date, dateDisplay: formatShortDate(b.date), total: b.total, paid: b.paid, status: b.status })));
+        const userSvg = sfIconHtml('user', 'w-5 h-5');
+        const phoneSvg = sfIconHtml('phone', 'w-3 h-3');
+        const eyeSvg = sfIconHtml('eye', 'w-3.5 h-3.5');
         card.innerHTML = `
             <div class="flex items-center gap-3 mb-4">
-                <div class="customer-avatar"><i data-lucide="user" class="w-5 h-5"></i></div>
+                <div class="customer-avatar">${userSvg}</div>
                 <div>
                     <div class="font-serif font-bold text-lg">${customer.name}</div>
                     <div class="text-sm font-mono flex items-center gap-1" style="color: var(--text-muted)">
-                        <i data-lucide="phone" class="w-3 h-3"></i> ${customer.phone || '—'}
+                        ${phoneSvg} ${customer.phone || '—'}
                     </div>
                 </div>
             </div>
@@ -3070,35 +3277,75 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
             <div class="flex items-center justify-between text-xs" style="color: var(--text-muted)">
                 <span>${orders} orders</span><span>Last: ${last}</span>
             </div>
-            <button class="btn btn-primary w-full mt-4 text-sm view-profile-btn"><i data-lucide="eye" class="w-3.5 h-3.5"></i> View Profile</button>`;
-        card.querySelector('.view-profile-btn')?.addEventListener('click', () => openCustomerProfile(card));
+            <button class="btn btn-primary w-full mt-4 text-sm view-profile-btn">${eyeSvg} View Profile</button>`;
         return card;
+    }
+
+    function ensureCustomerGridDelegation(grid) {
+        if (!grid || grid.dataset.sfDelegated === '1') return;
+        grid.dataset.sfDelegated = '1';
+        grid.addEventListener('click', e => {
+            const btn = e.target.closest('.view-profile-btn');
+            if (!btn) return;
+            const card = btn.closest('.customer-card');
+            if (card) openCustomerProfile(card);
+        });
+    }
+
+    function getFilteredCustomers() {
+        const showArchived = document.getElementById('show-archived-customers')?.checked;
+        const q = (document.getElementById('customer-search-input')?.value || '').toLowerCase().trim();
+        return CUSTOMERS.filter(c => {
+            if (!showArchived && c.archived) return false;
+            if (!q) return true;
+            const hay = `${c.name || ''} ${c.phone || ''} ${c.gst || ''} ${c.email || ''}`.toLowerCase();
+            return hay.includes(q);
+        });
     }
 
     function renderCustomerGrid() {
         const grid = document.getElementById('customer-grid');
         if (!grid) return;
-        grid.innerHTML = '';
-        
-        const showArchived = document.getElementById('show-archived-customers')?.checked;
-        const filtered = CUSTOMERS.filter(c => showArchived || !c.archived);
+        ensureCustomerGridDelegation(grid);
 
-        if (!filtered.length) {
+        const filtered = getFilteredCustomers();
+        const totalCount = filtered.length;
+        const totalPages = Math.max(1, Math.ceil(totalCount / CUSTOMERS_PAGE_SIZE));
+        if (customersCurrentPage > totalPages) customersCurrentPage = totalPages;
+        if (customersCurrentPage < 1) customersCurrentPage = 1;
+
+        const startIdx = (customersCurrentPage - 1) * CUSTOMERS_PAGE_SIZE;
+        const pageItems = filtered.slice(startIdx, startIdx + CUSTOMERS_PAGE_SIZE);
+
+        const infoEl = document.getElementById('customers-pagination-info');
+        const indEl = document.getElementById('customers-page-indicator');
+        const prevBtn = document.getElementById('customers-prev-page');
+        const nextBtn = document.getElementById('customers-next-page');
+        if (infoEl) {
+            infoEl.textContent = totalCount
+                ? `Showing ${startIdx + 1}–${startIdx + pageItems.length} of ${totalCount} customers`
+                : 'Showing 0 customers';
+        }
+        if (indEl) indEl.textContent = `Page ${customersCurrentPage} of ${totalPages}`;
+        if (prevBtn) prevBtn.disabled = customersCurrentPage <= 1;
+        if (nextBtn) nextBtn.disabled = customersCurrentPage >= totalPages;
+
+        grid.innerHTML = '';
+        if (!pageItems.length) {
             grid.innerHTML = '<div class="text-center" style="color:var(--text-muted);grid-column:1/-1;padding:32px">No customers found.</div>';
         } else {
-            filtered.forEach(c => grid.appendChild(buildCustomerCard(c)));
-            try { if (typeof lucide !== 'undefined') lucide.createIcons({ nodes: [grid] }); } catch (e) {}
+            // Prime index once in O(M) before rendering 24 cards
+            getBillsCustomerMap();
+            const frag = document.createDocumentFragment();
+            pageItems.forEach(c => frag.appendChild(buildCustomerCard(c)));
+            grid.appendChild(frag);
         }
 
-        const customerSearch = document.getElementById('customer-search-input');
-        if (customerSearch && customerSearch.value) {
-            const q = customerSearch.value.toLowerCase();
-            document.querySelectorAll('#customer-grid .customer-card').forEach(card => {
-                card.style.display = card.textContent.toLowerCase().includes(q) ? '' : 'none';
-            });
+        if (getActivePageId() === 'new-bill' || getActivePageId() === 'gst-billing') {
+            if (typeof updateCustomerSuggestions === 'function') updateCustomerSuggestions();
+        } else {
+            DIRTY_PAGES.add('new-bill-suggestions');
         }
-        
-        if (typeof updateCustomerSuggestions === 'function') updateCustomerSuggestions();
     }
 
     function buildStaffCard(staff) {
@@ -3322,20 +3569,16 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
     ============================================================ */
     let EDIT_BILL_ID = null;
 
-    /** Shared helper: refresh all views after any bill mutation */
+    /** Shared helper: refresh only visible view after any bill mutation (lazy-mark hidden pages) */
     function refreshAllViews() {
-        renderBills();
-        renderReportsFromBills();
-        renderCustomerGrid();
+        invalidateBillsIndex();
+        markPagesDirty('bills', 'reports', 'customers', 'dashboard', 'inventory', 'gst-billing');
+        renderIfPageActive(getActivePageId());
         if (currentCustomerData) {
             refreshProfileStats();
             renderCustomerBills();
             renderLedger();
         }
-        if (typeof renderDashboardRecentBills === 'function') renderDashboardRecentBills();
-        if (typeof updateDashboardStats === 'function') updateDashboardStats();
-        if (typeof window.renderInventoryTable === 'function') window.renderInventoryTable();
-        if (typeof window.renderDashboardLowStock === 'function') window.renderDashboardLowStock();
     }
 
     /** PUT updated bill to server; queues for retry if the write fails or is offline */
@@ -3599,21 +3842,21 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
     // loginSuccess (fresh interactive login) so both paths populate the app
     // the same way.
     async function loadAppData() {
-        await loadServerData();
+        const serverBillsLoaded = await loadServerData();
+        invalidateBillsIndex();
         // load any locally-saved offline bills to merge with server data
-        loadOfflineBills();
+        loadOfflineBills(serverBillsLoaded);
         // load any offline-saved customers, staff, and activity log
         loadOfflineCustomers();
         loadOfflineStaff();
         loadActivityLog();
         // load any offline-saved expenses
         loadOfflineExpenses();
-        renderCustomerGrid();
-        renderStaffGrid();
-        renderBills();
-        renderReportsFromBills();
-        renderExpenseTable();
-        renderExpensesReport();
+
+        // Mark all views dirty, then render ONLY the active landing page cleanly
+        markPagesDirty();
+        DIRTY_PAGES.add('new-bill-suggestions');
+
         updateReportStaffOptions();
 
         // Load settings and inventory data
@@ -3622,12 +3865,10 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
         if (typeof loadPricingSettings === 'function') await loadPricingSettings();
         if (typeof updateGstUnitsDatalist === 'function') updateGstUnitsDatalist();
         if (typeof loadInventoryData === 'function') loadInventoryData();
-        if (typeof renderDashboardRecentBills === 'function') renderDashboardRecentBills(); if (typeof updateDashboardStats === 'function') updateDashboardStats();
-        if (typeof renderInventoryTable === 'function') renderInventoryTable();
-        if (typeof renderDashboardLowStock === 'function') renderDashboardLowStock();
         if (typeof updatePOSDatalist === 'function') updatePOSDatalist();
-        if (typeof updateCustomerSuggestions === 'function') updateCustomerSuggestions();
-        renderActivityLog();
+
+        const targetPage = localStorage.getItem('fp_active_page') || 'dashboard';
+        renderPageContent(targetPage);
         seedInitialSyncHashes();
     }
 
@@ -3669,28 +3910,10 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
     }
 
     function renderActivePageViews() {
-        const activePage = document.querySelector('.page.active')?.id.replace('page-', '') || 'dashboard';
-        
-        if (activePage === 'dashboard') {
-            if (typeof renderDashboardRecentBills === 'function') renderDashboardRecentBills();
-            if (typeof updateDashboardStats === 'function') updateDashboardStats();
-            if (typeof renderDashboardLowStock === 'function') renderDashboardLowStock();
-        } else if (activePage === 'bills') {
-            renderBills();
-        } else if (activePage === 'customers') {
-            renderCustomerGrid();
-        } else if (activePage === 'staff') {
-            renderStaffGrid();
-        } else if (activePage === 'expenses') {
-            renderExpenseTable();
-            renderExpensesReport();
-        } else if (activePage === 'inventory') {
-            if (typeof renderInventoryTable === 'function') renderInventoryTable();
-        } else if (activePage === 'reports') {
-            renderReportsFromBills();
-        } else if (activePage === 'activity') {
-            renderActivityLog();
-        }
+        markPagesDirty();
+        DIRTY_PAGES.add('new-bill-suggestions');
+        const activePage = getActivePageId();
+        renderPageContent(activePage);
 
         if (currentCustomerData) {
             currentCustomerData.payments = window.CUSTOMER_PAYMENTS[currentCustomerData.name] || [];
@@ -3701,7 +3924,6 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
 
         updateReportStaffOptions();
         if (typeof updatePOSDatalist === 'function') updatePOSDatalist();
-        if (typeof updateCustomerSuggestions === 'function') updateCustomerSuggestions();
     }
 
     let lastSyncHash = '';
@@ -3779,7 +4001,7 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
                         } else {
                             // Full list: same refill-on-change as before
                             const billsHash = JSON.stringify(bills.map(b => ({ inv: b.inv, updated: b.updatedAt || b.lastUpdatedAt || '' })));
-                            if (billsHash !== lastBillsHash) { BILLS.length = 0; BILLS.push(...bills); billsChanged = true; }
+                            if (billsHash !== lastBillsHash) { BILLS.length = 0; BILLS.push(...bills); invalidateBillsIndex(); billsChanged = true; }
                             lastBillsHash = billsHash;
                         }
                         if (billsRes.nextSince) billsCursor = billsRes.nextSince;
@@ -4142,8 +4364,9 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
                 console.error('syncBillPayment: server update failed for ' + inv, e);
             }
         }
-        // Update Bills tab table row
+        // Update Bills tab table row (or re-render active page)
         updateBillRowInTable(inv, newPaid, newStatus);
+        invalidateBillsIndex();
         // Update customer data if profile is open
         if (currentCustomerData) {
             const cb = currentCustomerData.bills.find(b => b.inv === inv);
@@ -4155,74 +4378,54 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
             renderCustomerBills();
             renderLedger();
         }
-        // Update customer card outstanding
-        renderCustomerGrid();
-        
-        // Refresh dashboard and report metrics in real-time
-        if (typeof updateDashboardStats === 'function') updateDashboardStats();
-        if (typeof renderDashboardRecentBills === 'function') renderDashboardRecentBills();
-        if (typeof renderReportsFromBills === 'function') renderReportsFromBills();
+        // Refresh customer card / dashboard / report metrics lazily when hidden
+        markPagesDirty('customers', 'dashboard', 'reports', 'gst-billing');
+        renderIfPageActive('customers');
+        renderIfPageActive('dashboard');
+        renderIfPageActive('reports');
     }
 
     function updateBillRowInTable(inv, newPaid, newStatus) {
-        const rows = document.querySelectorAll('.bill-row');
-        rows.forEach(row => {
-            if (row.dataset.inv === inv) {
-                const total = parseFloat(row.dataset.total);
-                row.dataset.paid = newPaid;
-                row.dataset.status = newStatus;
-                const cells = row.querySelectorAll('td');
-                if (cells[5]) cells[5].innerHTML = `₹ ${newPaid.toLocaleString('en-IN')}`;
-                if (cells[6]) cells[6].innerHTML = getBadgeHtml(newStatus);
-            }
-        });
-        if (typeof window.filterBills === 'function') window.filterBills();
+        const tbody = document.getElementById('bills-tbody');
+        const row = tbody ? Array.from(tbody.querySelectorAll('tr.bill-row')).find(r => r.dataset.inv === inv) : null;
+        if (row) {
+            row.dataset.status = newStatus;
+            const cells = row.querySelectorAll('td');
+            if (cells[5]) cells[5].innerHTML = `₹ ${newPaid.toLocaleString('en-IN')}`;
+            if (cells[6]) cells[6].innerHTML = getBadgeHtml(newStatus);
+        }
+        if (getActivePageId() === 'bills') {
+            renderBills();
+        } else {
+            DIRTY_PAGES.add('bills');
+        }
     }
 
-    document.querySelectorAll('.bill-row').forEach(row => {
-        row.addEventListener('click', () => window.openBillDetailsByName(row.dataset.inv));
-        row.addEventListener('mouseenter', () => row.style.background = 'var(--primary-soft)');
-        row.addEventListener('mouseleave', () => row.style.background = '');
-    });
-
-    /* Bills search/filter */
+    /* Bills search/filter & pagination */
     const billsSearchInput = document.getElementById('bill-search-input');
     const billsStatusSelect = document.getElementById('bill-status-select');
     const billDateMode = document.getElementById('bill-date-mode');
 
-    window.filterBills = function() {
-        const q = (billsSearchInput?.value || '').toLowerCase();
-        const s = (billsStatusSelect?.value || '').toLowerCase();
-        
-        const dateMode = billDateMode?.value || 'all';
-        const specDate = document.getElementById('bill-filter-date')?.value || '';
-        const startDate = document.getElementById('bill-filter-start')?.value || '';
-        const endDate = document.getElementById('bill-filter-end')?.value || '';
-        const specMonth = document.getElementById('bill-filter-month')?.value || '';
-
-        document.querySelectorAll('.bill-row').forEach(row => {
-            const text = row.textContent.toLowerCase();
-            const rowStatus = row.dataset.status || '';
-            const rawDate = row.dataset.rawDate || '';
-
-            const matchQ = !q || text.includes(q);
-            const matchS = !s || s === 'all' || rowStatus.toLowerCase() === s.toLowerCase();
-            
-            let matchD = true;
-            if (dateMode === 'single') {
-                matchD = !specDate || (rawDate === specDate);
-            } else if (dateMode === 'range') {
-                matchD = (!startDate || rawDate >= startDate) && (!endDate || rawDate <= endDate);
-            } else if (dateMode === 'month') {
-                matchD = !specMonth || rawDate.startsWith(specMonth);
-            }
-
-            row.style.display = (matchQ && matchS && matchD) ? '' : 'none';
-        });
+    window.filterBills = function(resetPage = true) {
+        if (resetPage !== false) billsCurrentPage = 1;
+        renderBills();
     };
 
-    attachDebouncedSearch(billsSearchInput, window.filterBills);
-    billsStatusSelect?.addEventListener('change', window.filterBills);
+    attachDebouncedSearch(billsSearchInput, () => window.filterBills(true));
+    billsStatusSelect?.addEventListener('change', () => window.filterBills(true));
+
+    document.getElementById('bills-page-size')?.addEventListener('change', e => {
+        billsPageSize = Math.max(1, parseInt(e.target.value, 10) || 50);
+        billsCurrentPage = 1;
+        renderBills();
+    });
+    document.getElementById('bills-prev-page')?.addEventListener('click', () => {
+        if (billsCurrentPage > 1) { billsCurrentPage--; renderBills(); }
+    });
+    document.getElementById('bills-next-page')?.addEventListener('click', () => {
+        billsCurrentPage++;
+        renderBills();
+    });
     
     billDateMode?.addEventListener('change', () => {
         const mode = billDateMode.value;
@@ -4261,14 +4464,9 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
         currentCustomerCard = card;
         const name = card.dataset.cname;
         const phone = card.dataset.cphone;
-        
-        // Load customer bills directly from global BILLS array to ensure real-time status and sync
-        const custPhone = (phone || '').replace(/\s/g,'');
-        const bills = BILLS.filter(b => {
-            if ((b.customer || '').toLowerCase() !== (name || '').toLowerCase()) return false;
-            if (custPhone && b.phone) return b.phone.replace(/\s/g,'') === custPhone;
-            return true;
-        }).map(b => ({
+
+        // O(1) indexed Map lookup preserving exact duplicate-name + phone disambiguation
+        const bills = getBillsForCustomer(name, phone === '—' ? '' : phone).map(b => ({
             inv: b.inv,
             date: b.date,
             dateDisplay: formatShortDate(b.date),
@@ -4543,9 +4741,8 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
         const createdPayment = await syncWrite('POST', '/payments', paymentRecord);
         if (createdPayment && createdPayment._id) Object.assign(paymentRecord, createdPayment);
 
-        // Sync updated bills back to the card element so re-opening works correctly
+        // Sync updated display totals back to visible card element (without dataset.cbills JSON)
         if (currentCustomerCard) {
-            currentCustomerCard.dataset.cbills = JSON.stringify(currentCustomerData.bills);
             const newOutstanding = currentCustomerData.bills.reduce((s, b) => s + Math.max(0, (parseFloat(b.total)||0) - (parseFloat(b.paid)||0)), 0);
             const outEl = currentCustomerCard.querySelector('.text-xs.font-semibold[style*="rose"]');
             if (outEl) outEl.textContent = 'Outstanding: ₹ ' + newOutstanding.toLocaleString('en-IN');
@@ -4564,10 +4761,12 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
                 }
             }
         }
-        try { localStorage.setItem('fp_bills_offline', JSON.stringify(BILLS.filter(b => b._offline))); } catch(e) {}
-        renderBills();
-        renderReportsFromBills();
-        if (typeof updateDashboardStats === 'function') updateDashboardStats();
+        invalidateBillsIndex();
+        scheduleOfflineBillsSave();
+        markPagesDirty('bills', 'reports', 'dashboard', 'customers', 'gst-billing');
+        renderIfPageActive('bills');
+        renderIfPageActive('reports');
+        renderIfPageActive('dashboard');
 
         refreshProfileStats();
         renderCustomerBills();
@@ -4595,17 +4794,23 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
         btn.addEventListener('click', () => openCustomerProfile(btn.closest('.customer-card')));
     });
 
-    // Customer search
+    // Customer search & pagination (filters across all customers, 24 cards/page)
     const customerSearch = document.getElementById('customer-search-input');
     attachDebouncedSearch(customerSearch, () => {
-        const q = (customerSearch?.value || '').toLowerCase();
-        document.querySelectorAll('#customer-grid .customer-card').forEach(card => {
-            card.style.display = !q || card.textContent.toLowerCase().includes(q) ? '' : 'none';
-        });
+        customersCurrentPage = 1;
+        renderCustomerGrid();
     });
 
     const showArchivedCheckbox = document.getElementById('show-archived-customers');
     showArchivedCheckbox?.addEventListener('change', () => {
+        customersCurrentPage = 1;
+        renderCustomerGrid();
+    });
+    document.getElementById('customers-prev-page')?.addEventListener('click', () => {
+        if (customersCurrentPage > 1) { customersCurrentPage--; renderCustomerGrid(); }
+    });
+    document.getElementById('customers-next-page')?.addEventListener('click', () => {
+        customersCurrentPage++;
         renderCustomerGrid();
     });
 
@@ -7204,6 +7409,7 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
                 try {
                     billObj._offline = true;
                     BILLS.push(billObj);
+                    invalidateBillsIndex();
                     saveOfflineBill(billObj);
                     // Only a failed create needs to be queued for retry (with its
                     // provisional number swapped for the real one once it lands) —
