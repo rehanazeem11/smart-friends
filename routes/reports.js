@@ -32,6 +32,11 @@ function createReportsRouter(deps = {}) {
     const Settings = deps.Settings || require('../models/Settings');
 
     const router = express.Router();
+    let storeSettingsCache = null;
+
+    router.invalidateSettingsCache = () => {
+        storeSettingsCache = null;
+    };
 
     router.use(requireAdmin);
     router.use((req, res, next) => {
@@ -40,8 +45,15 @@ function createReportsRouter(deps = {}) {
     });
 
     async function loadStoreSettings() {
+        if (!deps.Settings && storeSettingsCache && storeSettingsCache.expiresAt > Date.now()) {
+            return storeSettingsCache.value;
+        }
         const doc = await Settings.findOne({ key: 'store_settings' }).lean();
-        return (doc && doc.value) ? doc.value : {};
+        const val = (doc && doc.value) ? doc.value : {};
+        if (!deps.Settings) {
+            storeSettingsCache = { value: val, expiresAt: Date.now() + 15000 };
+        }
+        return val;
     }
 
     function buildNameRegexFilter(field, names) {
@@ -274,7 +286,7 @@ function createReportsRouter(deps = {}) {
             const includeArchived = req.query.includeArchived !== 'false';
 
             const [customers, bills, payments] = await Promise.all([
-                Customer.find().sort({ name: 1 }).lean(),
+                Customer.find({}, 'id name phone email address gst archived').sort({ name: 1 }).lean(),
                 Bill.find({}, 'inv date customer phone total paid status billTo shipTo buyerAddress buyerCity buyerState consigneeAddress buyerEmail buyerGSTIN customerId createdAt').lean(),
                 Payment.find({}, 'customerName customerId phone amount date clientRequestId').lean()
             ]);

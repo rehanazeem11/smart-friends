@@ -82,6 +82,22 @@ app.get('/web', (req, res) => {
     res.sendFile(APP_HTML);
 });
 
+// Lightweight short-TTL cache for rarely changing Settings documents (instantly
+// invalidated on PUT /api/settings/:key on the local/Render process, with a short
+// TTL bound for multi-instance safety).
+const SETTINGS_CACHE_TTL_MS = 15000;
+const settingsCache = new Map();
+async function getCachedSetting(key) {
+    const cached = settingsCache.get(key);
+    if (cached && cached.expiresAt > Date.now()) {
+        return cached.value;
+    }
+    const doc = await Settings.findOne({ key }).lean();
+    const val = doc ? doc.value : null;
+    settingsCache.set(key, { value: val, expiresAt: Date.now() + SETTINGS_CACHE_TTL_MS });
+    return val;
+}
+
 // ============ AUTH ============
 const BCRYPT_RE = /^\$2[aby]\$\d{2}\$/;
 
@@ -376,9 +392,10 @@ app.get('/api/v2/bills', async (req, res) => {
 
         // createdAt is a display string ("24 Sep · 07:12 PM"), not sortable —
         // _id encodes insertion order (and time) reliably instead.
+        const isUnfiltered = Object.keys(filter).length === 0;
         const [items, total] = await Promise.all([
             Bill.find(filter, BILL_LIST_FIELDS).sort({ _id: -1 }).skip((page - 1) * limit).limit(limit).lean(),
-            Bill.countDocuments(filter)
+            isUnfiltered ? Bill.estimatedDocumentCount() : Bill.countDocuments(filter)
         ]);
         res.json({ items, total });
     } catch (e) { res.status(500).json({ error: e.message }); }
@@ -590,8 +607,8 @@ app.delete('/api/payments/:id', async (req, res) => {
 // ============ SETTINGS (dropdown settings, shortcut items) ============
 app.get('/api/settings/:key', async (req, res) => {
     try {
-        const doc = await Settings.findOne({ key: req.params.key }).lean();
-        res.json(doc ? doc.value : null);
+        const val = await getCachedSetting(req.params.key);
+        res.json(val);
     } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -605,12 +622,17 @@ app.put('/api/settings/:key', async (req, res) => {
             { key: req.params.key, value: req.body.value },
             { upsert: true, returnDocument: 'after' }
         );
+        settingsCache.set(req.params.key, { value: doc.value, expiresAt: Date.now() + SETTINGS_CACHE_TTL_MS });
+        if (reportsRouter && typeof reportsRouter.invalidateSettingsCache === 'function') {
+            reportsRouter.invalidateSettingsCache();
+        }
         res.json(doc.value);
     } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 // ============ CUSTOMER STATEMENTS & REPORTING (admin-only, read-only) ============
-app.use('/api/reports', createReportsRouter());
+const reportsRouter = createReportsRouter();
+app.use('/api/reports', reportsRouter);
 
 // ============ CONNECT & START ============
 const PORT = process.env.PORT || 5000;
@@ -618,7 +640,12 @@ const PORT = process.env.PORT || 5000;
 // Connect to MongoDB and (outside Vercel) start the HTTP server.
 // On Vercel the platform calls the exported `app` directly as a serverless
 // function — no listen() needed (and calling it would cause a timeout).
-mongoose.connect(process.env.MONGODB_URI)
+mongoose.connect(process.env.MONGODB_URI, {
+    maxPoolSize: 10,
+    minPoolSize: 1,
+    serverSelectionTimeoutMS: 5000,
+    socketTimeoutMS: 45000
+})
     .then(async () => {
         console.log('Connected to MongoDB Atlas');
         await seedCounters();
