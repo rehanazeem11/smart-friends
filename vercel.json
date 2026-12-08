@@ -13,7 +13,7 @@
     {
       "src": "/(shared/.*|app\\.js|styles\\.css|tailwind-static\\.css|sf-logo\\.png)",
       "dest": "/public/$1",
-      "headers": { "cache-control": "public, max-age=86400, must-revalidate" }
+      "headers": { "cache-control": "public, max-age=0, must-revalidate" }
     },
     { "src": "/(.*)", "dest": "/server.js" }
   ]

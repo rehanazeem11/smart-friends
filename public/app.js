@@ -3186,6 +3186,19 @@
         } catch (e) { console.error('saveOfflineBills', e); }
     }
 
+    function flushPendingOfflineBillsSave() {
+        if (_offlineBillsSaveTimer) {
+            clearTimeout(_offlineBillsSaveTimer);
+            _offlineBillsSaveTimer = null;
+            saveOfflineBills();
+        }
+    }
+    window.addEventListener('pagehide', flushPendingOfflineBillsSave);
+    window.addEventListener('beforeunload', flushPendingOfflineBillsSave);
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) flushPendingOfflineBillsSave();
+    });
+
     function loadOfflineBills(serverBillsLoaded) {
         try {
             const existingInvs = new Set(BILLS.map(b => b.inv));
@@ -3937,6 +3950,9 @@
         renderPageContent(targetPage);
         seedInitialSyncHashes();
         if (!LOGO_BASE64) setTimeout(() => { ensureLogoBase64(); }, 1500);
+        if (window.SFVendorLoader && navigator.onLine !== false) {
+            setTimeout(() => { window.SFVendorLoader.ensurePdfLibs({ silent: true }).catch(() => {}); }, 5000);
+        }
     }
 
     function computeSyncSnapshotHash(customers, staff, expenses, inventory, activity, storeSettings, payments) {

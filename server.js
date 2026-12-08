@@ -51,7 +51,7 @@ app.use(express.static(PUBLIC_DIR, {
         } else if (normalized.includes('/public/vendor/')) {
             res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
         } else if (/\.(js|css|png|jpg|jpeg|svg|ico|woff2?)$/i.test(normalized)) {
-            res.setHeader('Cache-Control', 'public, max-age=86400, must-revalidate');
+            res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
         }
     }
 }));
