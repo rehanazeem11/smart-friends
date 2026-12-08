@@ -44,9 +44,39 @@
         return document.body.classList.contains('web-mode');
     }
 
+    function escapeHtml(val) {
+        return String(val ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function escapeJsAttr(val) {
+        return escapeHtml(
+            String(val ?? '')
+                .replace(/\\/g, '\\\\')
+                .replace(/'/g, "\\'")
+                .replace(/\r/g, '')
+                .replace(/\n/g, ' ')
+        );
+    }
+
+    function sanitizeActivityDetails(html) {
+        const escaped = escapeHtml(html);
+        return escaped
+            .replace(/&lt;strong&gt;/gi, '<strong>')
+            .replace(/&lt;\/strong&gt;/gi, '</strong>')
+            .replace(/&lt;span(?:\s+class=&quot;([a-zA-Z0-9_\-\s:]+)&quot;)?(?:\s+style=&quot;([a-zA-Z0-9_\-\s:;,.#()%]+)&quot;)?&gt;/gi,
+                (_, cls, st) => `<span${cls ? ` class="${cls}"` : ''}${st && !/expression|url\s*\(|javascript:/i.test(st) ? ` style="${st}"` : ''}>`
+            )
+            .replace(/&lt;\/span&gt;/gi, '</span>');
+    }
+
     function toast(msg, icon='check-circle') {
         const t = document.getElementById('toast');
-        t.innerHTML = `<i data-lucide="${icon}" class="w-4 h-4" style="flex-shrink:0"></i> ${msg}`;
+        t.innerHTML = `<i data-lucide="${escapeHtml(icon)}" class="w-4 h-4" style="flex-shrink:0"></i> ${escapeHtml(msg)}`;
         t.style.display = 'flex';
         t.style.opacity = '1';
         lucide.createIcons({ nodes: [t] });
@@ -1704,18 +1734,18 @@
         }
         var itemsHtml = filtered.map(function(item) {
             return '<div class="flex justify-between items-center py-2 text-sm" style="border-bottom:1px solid var(--border)">'
-                + '<span class="font-medium">' + (item.name || '') + '</span>'
-                + '<span class="tabular text-xs" style="color:var(--text-muted)">' + (item.qty || 0) + ' ' + (item.unit || '') + ' × ₹' + (Number(item.price) || 0).toLocaleString('en-IN') + ' = ₹' + (Number(item.amount) || 0).toLocaleString('en-IN') + '</span>'
+                + '<span class="font-medium">' + escapeHtml(item.name || '') + '</span>'
+                + '<span class="tabular text-xs" style="color:var(--text-muted)">' + (Number(item.qty) || 0) + ' ' + escapeHtml(item.unit || '') + ' × ₹' + (Number(item.price) || 0).toLocaleString('en-IN') + ' = ₹' + (Number(item.amount) || 0).toLocaleString('en-IN') + '</span>'
                 + '</div>';
         }).join('');
         var label = category === 'counter' ? 'Counter Items' : 'Normal Items';
         var total = filtered.reduce(function(s, it) { return s + (Number(it.amount) || 0); }, 0);
         openModal(
-            '<div class="font-serif text-2xl font-bold mb-1">' + inv + '</div>'
-            + '<div class="text-sm mb-1" style="color:var(--text-muted)">' + (bill.customer || '') + ' · ' + formatShortDate(bill.date) + '</div>'
-            + '<div class="mb-4"><span class="badge badge-' + (category === 'counter' ? 'admin' : 'job') + '">' + label + '</span></div>'
+            '<div class="font-serif text-2xl font-bold mb-1">' + escapeHtml(inv) + '</div>'
+            + '<div class="text-sm mb-1" style="color:var(--text-muted)">' + escapeHtml(bill.customer || '') + ' · ' + escapeHtml(formatShortDate(bill.date)) + '</div>'
+            + '<div class="mb-4"><span class="badge badge-' + (category === 'counter' ? 'admin' : 'job') + '">' + escapeHtml(label) + '</span></div>'
             + '<div style="background:var(--surface-tint);border:1px solid var(--border);border-radius:14px;padding:16px;margin-bottom:16px">'
-            + '<div class="text-xs font-bold uppercase tracking-widest mb-3" style="color:var(--text-muted)">Items in this ' + category + ' report</div>'
+            + '<div class="text-xs font-bold uppercase tracking-widest mb-3" style="color:var(--text-muted)">Items in this ' + escapeHtml(category) + ' report</div>'
             + '<div class="max-h-60 overflow-y-auto">' + (itemsHtml || '<div class="text-sm" style="color:var(--text-subtle)">No items</div>') + '</div>'
             + '<div class="flex justify-between mt-3 pt-3" style="border-top:1px solid var(--border)"><span class="font-semibold" style="color:var(--text-muted)">Subtotal</span><span class="font-serif font-bold text-lg" style="color:var(--primary)">₹ ' + total.toLocaleString('en-IN') + '</span></div>'
             + '</div>'
@@ -1781,10 +1811,10 @@
                 }
                 var gstin = b.buyerGSTIN || b.gstin || b.gstNumber || '—';
                 gstRows.push('<tr>'
-                    + '<td class="font-mono font-bold" style="color:var(--primary)">' + b.inv + '</td>'
-                    + '<td style="color:var(--text-muted)">' + formatShortDate(b.date) + '</td>'
-                    + '<td class="font-semibold">' + (b.buyerCompany || b.customer || '') + '</td>'
-                    + '<td class="font-mono">' + gstin + '</td>'
+                    + '<td class="font-mono font-bold" style="color:var(--primary)">' + escapeHtml(b.inv) + '</td>'
+                    + '<td style="color:var(--text-muted)">' + escapeHtml(formatShortDate(b.date)) + '</td>'
+                    + '<td class="font-semibold">' + escapeHtml(b.buyerCompany || b.customer || '') + '</td>'
+                    + '<td class="font-mono">' + escapeHtml(gstin) + '</td>'
                     + '<td class="tabular" style="text-align:right">₹ ' + taxableAmt.toLocaleString('en-IN') + '</td>'
                     + '<td class="tabular" style="text-align:right">₹ ' + cgst.toLocaleString('en-IN') + '</td>'
                     + '<td class="tabular" style="text-align:right">₹ ' + sgst.toLocaleString('en-IN') + '</td>'
@@ -1798,11 +1828,11 @@
 
             if (c.counterAmt > 0) {
                 counterDaily[dateKey] = (counterDaily[dateKey] || 0) + Math.round(c.counterFull);
-                counterRows.push('<tr style="cursor:pointer" onclick="openReportBillDetail(\'' + b.inv + '\',\'counter\')">'
-                    + '<td class="font-mono font-bold" style="color:var(--primary)">' + b.inv + '</td>'
-                    + '<td style="color:var(--text-muted)">' + formatShortDate(b.date) + '</td>'
-                    + '<td class="font-semibold">' + (b.customer||'') + '</td>'
-                    + '<td>' + (b.createdBy||'') + '</td>'
+                counterRows.push('<tr style="cursor:pointer" onclick="openReportBillDetail(\'' + escapeJsAttr(b.inv) + '\',\'counter\')">'
+                    + '<td class="font-mono font-bold" style="color:var(--primary)">' + escapeHtml(b.inv) + '</td>'
+                    + '<td style="color:var(--text-muted)">' + escapeHtml(formatShortDate(b.date)) + '</td>'
+                    + '<td class="font-semibold">' + escapeHtml(b.customer||'') + '</td>'
+                    + '<td>' + escapeHtml(b.createdBy||'') + '</td>'
                     + '<td class="tabular font-bold" style="text-align:right">₹ ' + Math.round(c.counterFull).toLocaleString('en-IN') + '</td>'
                     + '<td class="tabular" style="text-align:right">₹ ' + Math.round(c.counterGst).toLocaleString('en-IN') + '</td>'
                     + '<td class="tabular" style="text-align:right">₹ ' + Math.round(c.counterPaid).toLocaleString('en-IN') + '</td>'
@@ -1813,11 +1843,11 @@
 
             if (c.normalAmt > 0) {
                 normalDaily[dateKey] = (normalDaily[dateKey] || 0) + Math.round(c.normalFull);
-                normalRows.push('<tr style="cursor:pointer" onclick="openReportBillDetail(\'' + b.inv + '\',\'normal\')">'
-                    + '<td class="font-mono font-bold" style="color:var(--primary)">' + b.inv + '</td>'
-                    + '<td style="color:var(--text-muted)">' + formatShortDate(b.date) + '</td>'
-                    + '<td class="font-semibold">' + (b.customer||'') + '</td>'
-                    + '<td>' + (b.createdBy||'') + '</td>'
+                normalRows.push('<tr style="cursor:pointer" onclick="openReportBillDetail(\'' + escapeJsAttr(b.inv) + '\',\'normal\')">'
+                    + '<td class="font-mono font-bold" style="color:var(--primary)">' + escapeHtml(b.inv) + '</td>'
+                    + '<td style="color:var(--text-muted)">' + escapeHtml(formatShortDate(b.date)) + '</td>'
+                    + '<td class="font-semibold">' + escapeHtml(b.customer||'') + '</td>'
+                    + '<td>' + escapeHtml(b.createdBy||'') + '</td>'
                     + '<td class="tabular font-bold" style="text-align:right">₹ ' + Math.round(c.normalFull).toLocaleString('en-IN') + '</td>'
                     + '<td class="tabular" style="text-align:right">₹ ' + Math.round(c.normalGst).toLocaleString('en-IN') + '</td>'
                     + '<td class="tabular" style="text-align:right">₹ ' + Math.round(c.normalPaid).toLocaleString('en-IN') + '</td>'
@@ -1832,10 +1862,10 @@
                 var cgst = billGst / 2, sgst = billGst / 2;
                 var gstin = b.gstin || b.gstNumber || '—';
                 gstRows.push('<tr>'
-                    + '<td class="font-mono font-bold" style="color:var(--primary)">' + b.inv + '</td>'
-                    + '<td style="color:var(--text-muted)">' + formatShortDate(b.date) + '</td>'
-                    + '<td class="font-semibold">' + (b.customer||'') + '</td>'
-                    + '<td class="font-mono">' + gstin + '</td>'
+                    + '<td class="font-mono font-bold" style="color:var(--primary)">' + escapeHtml(b.inv) + '</td>'
+                    + '<td style="color:var(--text-muted)">' + escapeHtml(formatShortDate(b.date)) + '</td>'
+                    + '<td class="font-semibold">' + escapeHtml(b.customer||'') + '</td>'
+                    + '<td class="font-mono">' + escapeHtml(gstin) + '</td>'
                     + '<td class="tabular" style="text-align:right">₹ ' + taxableAmt.toLocaleString('en-IN') + '</td>'
                     + '<td class="tabular" style="text-align:right">₹ ' + cgst.toLocaleString('en-IN') + '</td>'
                     + '<td class="tabular" style="text-align:right">₹ ' + sgst.toLocaleString('en-IN') + '</td>'
@@ -2029,14 +2059,14 @@
         EXPENSE_ENTRIES.slice().reverse().forEach(entry => {
             const row = document.createElement('tr');
             const actionHtml = `<td class="text-center admin-only-view">
-                <button class="btn-ghost p-1 rounded hover:bg-rose/5" onclick="window.deleteExpense('${entry._id || entry.id}')" style="color: var(--rose)"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+                <button class="btn-ghost p-1 rounded hover:bg-rose/5" onclick="window.deleteExpense('${escapeJsAttr(entry._id || entry.id)}')" style="color: var(--rose)"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
             </td>`;
             row.innerHTML = `
-                <td>${entry.date}</td>
+                <td>${escapeHtml(entry.date)}</td>
                 <td>${entry.category === 'shop' ? 'Shop' : 'Personal'}</td>
-                <td>${entry.description}</td>
+                <td>${escapeHtml(entry.description)}</td>
                 <td class="text-right">${formatMoney(entry.amount)}</td>
-                <td>${entry.notes || '—'}</td>
+                <td>${escapeHtml(entry.notes || '—')}</td>
                 ${actionHtml}
             `;
             tbody.appendChild(row);
@@ -2074,15 +2104,15 @@
                 else personalTotal += entry.amount;
                 const row = document.createElement('tr');
                 const actionHtml = `<td class="text-center admin-only-view">
-                    <button class="btn-ghost p-1 rounded hover:bg-rose/5" onclick="window.deleteExpense('${entry._id || entry.id}')" style="color: var(--rose)"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+                    <button class="btn-ghost p-1 rounded hover:bg-rose/5" onclick="window.deleteExpense('${escapeJsAttr(entry._id || entry.id)}')" style="color: var(--rose)"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
                 </td>`;
                 row.innerHTML = `
-                    <td>${entry.date}</td>
+                    <td>${escapeHtml(entry.date)}</td>
                     <td>${entry.category === 'shop' ? 'Shop' : 'Personal'}</td>
-                    <td>${entry.description}</td>
+                    <td>${escapeHtml(entry.description)}</td>
                     <td class="text-right">${formatMoney(entry.amount)}</td>
-                    <td>${entry.createdBy || '—'}</td>
-                    <td>${entry.notes || '—'}</td>
+                    <td>${escapeHtml(entry.createdBy || '—')}</td>
+                    <td>${escapeHtml(entry.notes || '—')}</td>
                     ${actionHtml}
                 `;
                 body.appendChild(row);
@@ -2253,11 +2283,11 @@
             var tr = document.createElement('tr');
             tr.setAttribute('data-staff', entry.user);
             tr.setAttribute('data-action', entry.action);
-            tr.innerHTML = '<td class="font-mono text-xs" style="color:var(--text-muted)">' + (entry.timestamp || '') + '</td>'
-                + '<td><div class="flex items-center gap-2"><div class="w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold" style="background:' + avatarBg + ';color:' + avatarColor + ';border:1px solid ' + avatarBorder + '">' + initials + '</div><span class="text-sm font-semibold">' + (entry.user || '') + '</span></div></td>'
-                + '<td><span class="badge ' + badgeClass + '">' + (entry.action || '') + '</span></td>'
-                + '<td class="text-sm">' + (entry.details || '') + '</td>'
-                + '<td class="font-mono text-xs" style="color:var(--text-subtle)">' + (entry.role || '') + '</td>';
+            tr.innerHTML = '<td class="font-mono text-xs" style="color:var(--text-muted)">' + escapeHtml(entry.timestamp || '') + '</td>'
+                + '<td><div class="flex items-center gap-2"><div class="w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold" style="background:' + avatarBg + ';color:' + avatarColor + ';border:1px solid ' + avatarBorder + '">' + escapeHtml(initials) + '</div><span class="text-sm font-semibold">' + escapeHtml(entry.user || '') + '</span></div></td>'
+                + '<td><span class="badge ' + badgeClass + '">' + escapeHtml(entry.action || '') + '</span></td>'
+                + '<td class="text-sm">' + sanitizeActivityDetails(entry.details || '') + '</td>'
+                + '<td class="font-mono text-xs" style="color:var(--text-subtle)">' + escapeHtml(entry.role || '') + '</td>';
             tbody.appendChild(tr);
         });
     }
@@ -2744,14 +2774,14 @@
             const st = (b.status || '').toLowerCase();
             const statusBadge = st.includes('paid') ? '<span class="badge badge-paid">Paid</span>' : (st.includes('partial') ? '<span class="badge badge-partial">Partial</span>' : '<span class="badge badge-outstanding">Outstanding</span>');
             const adminStyle = isStaffMode ? 'display:none;white-space:nowrap' : 'white-space:nowrap';
-            tr.innerHTML = `<td class="font-mono font-bold" style="color: var(--primary)">${b.inv}</td>
-      <td style="color: var(--text-muted)">${formatShortDate(b.date)}</td>
-      <td class="font-semibold">${b.customer}</td>
-      <td><div class="flex items-center gap-2"><div class="w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold" style="background: var(--gold-soft); color: var(--gold-strong); border: 1px solid #ecd99a">${(b.createdBy||'').charAt(0)}</div><span class="text-sm font-semibold">${b.createdBy||''}</span></div></td>
+            tr.innerHTML = `<td class="font-mono font-bold" style="color: var(--primary)">${escapeHtml(b.inv)}</td>
+      <td style="color: var(--text-muted)">${escapeHtml(formatShortDate(b.date))}</td>
+      <td class="font-semibold">${escapeHtml(b.customer)}</td>
+      <td><div class="flex items-center gap-2"><div class="w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold" style="background: var(--gold-soft); color: var(--gold-strong); border: 1px solid #ecd99a">${escapeHtml((b.createdBy||'').charAt(0))}</div><span class="text-sm font-semibold">${escapeHtml(b.createdBy||'')}</span></div></td>
       <td class="tabular font-bold" style="text-align:right">₹ ${Number(b.total).toLocaleString('en-IN')}</td>
       <td class="tabular" style="text-align:right">₹ ${Number(b.paid).toLocaleString('en-IN')}</td>
       <td>${statusBadge}</td>
-      <td class="admin-only-view" style="${adminStyle}"><button class="btn btn-ghost p-1 rounded bill-edit-btn" data-inv="${b.inv}" title="Edit bill">${pencilSvg}</button><button class="btn btn-ghost p-1 rounded bill-delete-btn" data-inv="${b.inv}" title="Delete bill">${trashSvg}</button></td>`;
+      <td class="admin-only-view" style="${adminStyle}"><button class="btn btn-ghost p-1 rounded bill-edit-btn" data-inv="${escapeHtml(b.inv)}" title="Edit bill">${pencilSvg}</button><button class="btn btn-ghost p-1 rounded bill-delete-btn" data-inv="${escapeHtml(b.inv)}" title="Delete bill">${trashSvg}</button></td>`;
             frag.appendChild(tr);
         }
         tbody.appendChild(frag);
@@ -3301,9 +3331,9 @@
             <div class="flex items-center gap-3 mb-4">
                 <div class="customer-avatar">${userSvg}</div>
                 <div>
-                    <div class="font-serif font-bold text-lg">${customer.name}</div>
+                    <div class="font-serif font-bold text-lg">${escapeHtml(customer.name)}</div>
                     <div class="text-sm font-mono flex items-center gap-1" style="color: var(--text-muted)">
-                        ${phoneSvg} ${customer.phone || '—'}
+                        ${phoneSvg} ${escapeHtml(customer.phone || '—')}
                     </div>
                 </div>
             </div>
@@ -3311,7 +3341,7 @@
             <div class="font-serif font-bold text-2xl mb-1" style="color: var(--gold-strong)">₹ ${lifetime.toLocaleString('en-IN')}</div>
             <div class="text-xs font-semibold mb-3" style="color: var(--rose-text)">Outstanding: ₹ ${outstanding.toLocaleString('en-IN')}</div>
             <div class="flex items-center justify-between text-xs" style="color: var(--text-muted)">
-                <span>${orders} orders</span><span>Last: ${last}</span>
+                <span>${orders} orders</span><span>Last: ${escapeHtml(last)}</span>
             </div>
             <button class="btn btn-primary w-full mt-4 text-sm view-profile-btn">${eyeSvg} View Profile</button>`;
         return card;
@@ -3404,10 +3434,10 @@
         card.innerHTML = `
             <div class="flex items-start justify-between mb-4">
                 <div class="flex items-center gap-3">
-                    <div class="customer-avatar" style="background: var(--gold-soft); color: var(--gold-strong); font-weight: 700">${initials}</div>
+                    <div class="customer-avatar" style="background: var(--gold-soft); color: var(--gold-strong); font-weight: 700">${escapeHtml(initials)}</div>
                     <div>
-                        <div class="font-serif font-bold text-lg">${staff.name}</div>
-                        <div class="text-xs font-mono" style="color: var(--text-muted)">${staff.email}</div>
+                        <div class="font-serif font-bold text-lg">${escapeHtml(staff.name)}</div>
+                        <div class="text-xs font-mono" style="color: var(--text-muted)">${escapeHtml(staff.email)}</div>
                     </div>
                 </div>
             </div>
@@ -3459,9 +3489,9 @@
             <div class="text-sm mb-5" style="color:var(--text-muted)">Update staff account details</div>
             <div class="space-y-4">
                 <div><label class="label">Full Name <span style="color:var(--rose)">*</span></label>
-                    <input class="input" id="es-name" value="${staff.name || ''}" /></div>
+                    <input class="input" id="es-name" value="${escapeHtml(staff.name || '')}" /></div>
                 <div><label class="label">Email</label>
-                    <input class="input" id="es-email" value="${staff.email || ''}" /></div>
+                    <input class="input" id="es-email" value="${escapeHtml(staff.email || '')}" /></div>
                 <div><label class="label">Role</label>
                     <select class="select" id="es-role">
                         <option value="staff" ${staff.role === 'staff' ? 'selected' : ''}>Staff</option>
@@ -3469,7 +3499,7 @@
                     </select></div>
                 <div><label class="label">New Password (leave blank to keep current)</label>
                     <input class="input" id="es-pass" type="password" placeholder="••••••••" /></div>
-                <button class="btn btn-primary w-full mt-2" onclick="saveEditStaff('${staff.email}')"><i data-lucide="check" class="w-4 h-4"></i> Save Changes</button>
+                <button class="btn btn-primary w-full mt-2" onclick="saveEditStaff('${escapeJsAttr(staff.email)}')"><i data-lucide="check" class="w-4 h-4"></i> Save Changes</button>
             </div>
         `);
     }
@@ -4417,10 +4447,18 @@
             const logoEl = document.getElementById('logo-preview');
             const previewLogo = document.getElementById('inv-preview-logo');
             if (logoEl) {
-                logoEl.innerHTML = `<img src="${e.target.result}" style="width:100%;height:100%;border-radius:50%;object-fit:cover" />`;
+                const img = document.createElement('img');
+                img.src = String(e.target.result || '');
+                img.style.cssText = 'width:100%;height:100%;border-radius:50%;object-fit:cover';
+                logoEl.innerHTML = '';
+                logoEl.appendChild(img);
             }
             if (previewLogo) {
-                previewLogo.innerHTML = `<img src="${e.target.result}" style="width:100%;height:100%;border-radius:50%;object-fit:cover" />`;
+                const img = document.createElement('img');
+                img.src = String(e.target.result || '');
+                img.style.cssText = 'width:100%;height:100%;border-radius:50%;object-fit:cover';
+                previewLogo.innerHTML = '';
+                previewLogo.appendChild(img);
             }
             toast('Logo uploaded');
         };
@@ -4432,8 +4470,8 @@
         const initial = name.charAt(0).toUpperCase();
         const logoEl = document.getElementById('logo-preview');
         const previewLogo = document.getElementById('inv-preview-logo');
-        if (logoEl) logoEl.innerHTML = initial;
-        if (previewLogo) previewLogo.innerHTML = initial;
+        if (logoEl) logoEl.textContent = initial;
+        if (previewLogo) previewLogo.textContent = initial;
         toast('Logo reset to default');
     };
 
@@ -4691,15 +4729,15 @@
             row.style.cursor = 'pointer';
             row.dataset.type = bill.type || 'Normal';
             row.innerHTML = `
-                <td><span class="font-mono font-bold" style="color:var(--primary);font-size:12px">${bill.inv}</span></td>
-                <td style="color:var(--text-muted);font-size:13px;white-space:nowrap">${bill.dateDisplay || bill.date}</td>
+                <td><span class="font-mono font-bold" style="color:var(--primary);font-size:12px">${escapeHtml(bill.inv)}</span></td>
+                <td style="color:var(--text-muted);font-size:13px;white-space:nowrap">${escapeHtml(bill.dateDisplay || bill.date)}</td>
                 <td class="tabular font-semibold" style="text-align:right">₹&nbsp;${total.toLocaleString('en-IN')}</td>
                 <td class="tabular" style="text-align:right;color:var(--emerald-text)">₹&nbsp;${paid.toLocaleString('en-IN')}</td>
                 <td class="tabular font-semibold" style="text-align:right;color:${dueColor}">${dueDisplay}</td>
-                <td><span class="badge ${badgeClass}" style="font-size:10px;padding:3px 9px;text-transform:capitalize">${status.charAt(0).toUpperCase()+status.slice(1)}</span></td>
+                <td><span class="badge ${badgeClass}" style="font-size:10px;padding:3px 9px;text-transform:capitalize">${escapeHtml(status.charAt(0).toUpperCase()+status.slice(1))}</span></td>
                 <td style="white-space:nowrap">
-                    <button class="btn btn-ghost p-1" title="Edit bill" onclick="event.stopPropagation();window.openEditBill('${bill.inv}')"><i data-lucide="pencil" class="w-3.5 h-3.5" style="color:var(--primary)"></i></button>
-                    <button class="btn btn-ghost p-1" title="View bill" onclick="event.stopPropagation();window.openBillDetailsByName('${bill.inv}')"><i data-lucide="eye" class="w-3.5 h-3.5" style="color:var(--text-muted)"></i></button>
+                    <button class="btn btn-ghost p-1" title="Edit bill" onclick="event.stopPropagation();window.openEditBill('${escapeJsAttr(bill.inv)}')"><i data-lucide="pencil" class="w-3.5 h-3.5" style="color:var(--primary)"></i></button>
+                    <button class="btn btn-ghost p-1" title="View bill" onclick="event.stopPropagation();window.openBillDetailsByName('${escapeJsAttr(bill.inv)}')"><i data-lucide="eye" class="w-3.5 h-3.5" style="color:var(--text-muted)"></i></button>
                 </td>
             `;
             lucide.createIcons({ nodes: [row] });
@@ -4763,8 +4801,8 @@
                     <i data-lucide="${isBill ? 'arrow-up-right' : 'arrow-down-left'}" style="width:15px;height:15px"></i>
                 </div>
                 <div style="flex:1;min-width:0">
-                    <div style="font-weight:700;font-size:13px;color:var(--text-strong)">${entry.label}</div>
-                    <div style="font-size:11px;color:var(--text-muted);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${entry.displayDate}${entry.sub ? ' · ' + entry.sub : ''}</div>
+                    <div style="font-weight:700;font-size:13px;color:var(--text-strong)">${escapeHtml(entry.label)}</div>
+                    <div style="font-size:11px;color:var(--text-muted);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(entry.displayDate)}${entry.sub ? ' · ' + escapeHtml(entry.sub) : ''}</div>
                 </div>
                 <div style="text-align:right;flex-shrink:0">
                     <div style="font-family:'JetBrains Mono',monospace;font-weight:700;font-size:13px;color:${amountColor}">${sign}₹&nbsp;${entry.amount.toLocaleString('en-IN')}</div>
@@ -4983,9 +5021,9 @@
             }
 
             const itemsRows = parsedItems.map(item => {
-                const detail = `${item.qty || 0} ${item.unit || ''} × ₹${(parseFloat(item.price)||0).toLocaleString('en-IN')} = ₹${(parseFloat(item.amount)||0).toLocaleString('en-IN')}`;
+                const detail = `${item.qty || 0} ${escapeHtml(item.unit || '')} × ₹${(parseFloat(item.price)||0).toLocaleString('en-IN')} = ₹${(parseFloat(item.amount)||0).toLocaleString('en-IN')}`;
                 return `<div class="flex justify-between items-center py-1 text-xs border-b border-gray-100 last:border-b-0" style="border-color:var(--border)">
-                    <span style="color:var(--text-strong); font-weight: 500;">${item.name}</span>
+                    <span style="color:var(--text-strong); font-weight: 500;">${escapeHtml(item.name)}</span>
                     <span class="tabular" style="color:var(--text-muted)">${detail}</span>
                 </div>`;
             }).join('');
@@ -5001,10 +5039,10 @@
                 <div class="card mb-4" style="padding: 14px; background: var(--surface-tint); border: 1px solid var(--border); border-radius: 12px;">
                     <div class="flex justify-between items-center mb-2 pb-2 border-b" style="border-color:var(--border)">
                         <div>
-                            <span class="font-mono font-bold" style="color:var(--primary)">${bill.inv}</span>
-                            <span class="text-xs ml-2" style="color:var(--text-muted)">${dateStr}</span>
+                            <span class="font-mono font-bold" style="color:var(--primary)">${escapeHtml(bill.inv)}</span>
+                            <span class="text-xs ml-2" style="color:var(--text-muted)">${escapeHtml(dateStr)}</span>
                         </div>
-                        <span class="badge ${badgeClass}" style="font-size:10px; padding:2px 7px; text-transform:capitalize">${status}</span>
+                        <span class="badge ${badgeClass}" style="font-size:10px; padding:2px 7px; text-transform:capitalize">${escapeHtml(status)}</span>
                     </div>
                     <div class="space-y-1 mb-2">
                         ${itemsRows}
@@ -5024,8 +5062,8 @@
 
         openModal(`
             <div class="font-serif text-2xl font-bold mb-1">Customer Purchase History</div>
-            <div class="font-semibold text-lg" style="color:var(--primary)">${name}</div>
-            <div class="text-xs mb-4 font-mono flex items-center gap-1" style="color:var(--text-muted)"><i data-lucide="phone" class="w-3.5 h-3.5 inline"></i><span>${phone}</span></div>
+            <div class="font-semibold text-lg" style="color:var(--primary)">${escapeHtml(name)}</div>
+            <div class="text-xs mb-4 font-mono flex items-center gap-1" style="color:var(--text-muted)"><i data-lucide="phone" class="w-3.5 h-3.5 inline"></i><span>${escapeHtml(phone)}</span></div>
             
             <div class="grid grid-cols-3 gap-3 mb-4 text-center">
                 <div style="background:var(--surface-tint);border-radius:10px;padding:8px">
@@ -5103,8 +5141,8 @@
 
             const itemsRows = parsedItems.map(item => `
                 <tr>
-                    <td>${item.name || ''}</td>
-                    <td class="num">${item.qty || 0} ${item.unit || ''}</td>
+                    <td>${escapeHtml(item.name || '')}</td>
+                    <td class="num">${item.qty || 0} ${escapeHtml(item.unit || '')}</td>
                     <td class="num">₹ ${(parseFloat(item.price)||0).toLocaleString('en-IN')}</td>
                     <td class="num">₹ ${(parseFloat(item.amount)||0).toLocaleString('en-IN')}</td>
                 </tr>
@@ -5119,8 +5157,8 @@
             <div class="bill-block" style="page-break-inside: avoid; margin-bottom: 30px; border: 1px solid #e5e7eb; border-radius: 8px; padding: 15px;">
                 <table style="width: 100%; border-bottom: 2px solid #3b82f6; padding-bottom: 8px; margin-bottom: 10px;">
                     <tr>
-                        <td><strong>Invoice:</strong> <span style="color:#1e3a8a; font-family: monospace; font-weight: bold;">${bill.inv}</span></td>
-                        <td style="text-align: right;"><strong>Date:</strong> ${dateStr}</td>
+                        <td><strong>Invoice:</strong> <span style="color:#1e3a8a; font-family: monospace; font-weight: bold;">${escapeHtml(bill.inv)}</span></td>
+                        <td style="text-align: right;"><strong>Date:</strong> ${escapeHtml(dateStr)}</td>
                     </tr>
                 </table>
                 <table class="items-table" style="width: 100%; border-collapse: collapse; font-size: 13px;">
@@ -5178,13 +5216,13 @@
                         <div style="margin-bottom: 8px;">
                             <img src="${logo || '/sf-logo.png'}" style="width: 100%; max-width: 320px; height: auto; object-fit: contain;" alt="Smart Friends Logo">
                         </div>
-                        ${(STORE_SETTINGS && STORE_SETTINGS.address) ? `<div style="margin-top: 5px; font-size: 11px; color: #555; line-height: 15px;">${STORE_SETTINGS.address.replace(/\n/g, '<br>')}</div>` : ''}
+                        ${(STORE_SETTINGS && STORE_SETTINGS.address) ? `<div style="margin-top: 5px; font-size: 11px; color: #555; line-height: 15px;">${escapeHtml(STORE_SETTINGS.address).replace(/\n/g, '<br>')}</div>` : ''}
                         <div style="font-size: 12px; color: #555; margin-top: 5px;">Customer Statement & Statement of Accounts</div>
                     </td>
                     <td style="text-align: right; vertical-align: bottom;">
                         <h2 style="margin: 0; color: #1e3a8a;">CUSTOMER HISTORY</h2>
-                        <div><strong>Client Name:</strong> ${name}</div>
-                        <div><strong>Phone:</strong> ${phone}</div>
+                        <div><strong>Client Name:</strong> ${escapeHtml(name)}</div>
+                        <div><strong>Phone:</strong> ${escapeHtml(phone)}</div>
                     </td>
                 </tr>
             </table>
@@ -5505,8 +5543,8 @@
         }
 
         const itemsHtml = parsedItems.map(item => {
-            const name = item.name || '';
-            const detail = `${item.qty || 0} ${item.unit || ''} × ₹${(parseFloat(item.price)||0).toLocaleString('en-IN')} = ₹${(parseFloat(item.amount)||0).toLocaleString('en-IN')}`;
+            const name = escapeHtml(item.name || '');
+            const detail = `${item.qty || 0} ${escapeHtml(item.unit || '')} × ₹${(parseFloat(item.price)||0).toLocaleString('en-IN')} = ₹${(parseFloat(item.amount)||0).toLocaleString('en-IN')}`;
             return `<div class="flex justify-between items-center py-2" style="border-bottom:1px solid var(--border)">
                 <span class="text-sm font-semibold">${name}</span>
                 <span class="text-sm tabular" style="color:var(--text-muted)">${detail}</span>
@@ -5521,7 +5559,7 @@
                     <select class="select" style="width:120px" id="bill-pay-mode">
                         <option>Cash</option><option>UPI</option><option>Card</option><option>Bank Transfer</option>
                     </select>
-                    <button class="btn btn-primary" onclick="recordBillPayment('${bill.inv}', ${total}, ${paid})">
+                    <button class="btn btn-primary" onclick="recordBillPayment('${escapeJsAttr(bill.inv)}', ${total}, ${paid})">
                         <i data-lucide="check" class="w-4 h-4"></i> Record
                     </button>
                 </div>
@@ -5529,10 +5567,10 @@
 
         openModal(`
             <div class="flex items-center justify-between mb-1">
-                <div class="font-mono font-bold text-lg" style="color:var(--primary)">${bill.inv}</div>
+                <div class="font-mono font-bold text-lg" style="color:var(--primary)">${escapeHtml(bill.inv)}</div>
                 ${getBadgeHtml(status)}
             </div>
-            <div class="font-serif text-2xl font-bold mb-4">${customerName}</div>
+            <div class="font-serif text-2xl font-bold mb-4">${escapeHtml(customerName)}</div>
             <div class="grid grid-cols-3 gap-3 mb-4">
                 <div style="background:var(--surface-tint);border-radius:10px;padding:12px">
                     <div class="text-[10px] font-bold uppercase tracking-widest mb-1" style="color:var(--text-muted)">Total</div>
@@ -5548,9 +5586,9 @@
                 </div>
             </div>
             <div class="text-xs grid grid-cols-3 gap-2 mb-4" style="color:var(--text-muted)">
-                <span><i data-lucide="calendar" class="w-3 h-3 inline"></i> ${bill.dateDisplay || formatShortDate(bill.date)}</span>
-                <span><i data-lucide="tag" class="w-3 h-3 inline"></i> ${bill.type || 'Normal'}</span>
-                <span><i data-lucide="user" class="w-3 h-3 inline"></i> ${bill.createdBy || 'Staff'}</span>
+                <span><i data-lucide="calendar" class="w-3 h-3 inline"></i> ${escapeHtml(bill.dateDisplay || formatShortDate(bill.date))}</span>
+                <span><i data-lucide="tag" class="w-3 h-3 inline"></i> ${escapeHtml(bill.type || 'Normal')}</span>
+                <span><i data-lucide="user" class="w-3 h-3 inline"></i> ${escapeHtml(bill.createdBy || 'Staff')}</span>
             </div>
             <div class="mb-4">
                 <div class="text-xs font-bold uppercase tracking-widest mb-2" style="color:var(--text-muted)">Line Items</div>
@@ -5560,10 +5598,10 @@
             </div>
             ${payActions}
             <div class="flex gap-2 mt-4">
-                ${(isWebMode() && bill.type === 'GST') ? '' : `<button class="btn btn-accent flex-1" onclick="closeModal();window.openEditBill('${bill.inv}')"><i data-lucide="pencil" class="w-4 h-4"></i> Edit</button>`}
-                <button class="btn btn-secondary flex-1" onclick="window.printBillByInvoice('${bill.inv}')"><i data-lucide="printer" class="w-4 h-4"></i> Print / PDF</button>
-                <button class="btn btn-secondary flex-1" onclick="window.downloadInvoiceCSV('${bill.inv}')"><i data-lucide="download" class="w-4 h-4"></i> CSV</button>
-                ${status !== 'paid' ? `<button class="btn flex-1" style="background:var(--emerald);color:white" onclick="markBillPaid('${bill.inv}', ${total})"><i data-lucide="check-circle" class="w-4 h-4"></i> Mark Paid</button>` : ''}
+                ${(isWebMode() && bill.type === 'GST') ? '' : `<button class="btn btn-accent flex-1" onclick="closeModal();window.openEditBill('${escapeJsAttr(bill.inv)}')"><i data-lucide="pencil" class="w-4 h-4"></i> Edit</button>`}
+                <button class="btn btn-secondary flex-1" onclick="window.printBillByInvoice('${escapeJsAttr(bill.inv)}')"><i data-lucide="printer" class="w-4 h-4"></i> Print / PDF</button>
+                <button class="btn btn-secondary flex-1" onclick="window.downloadInvoiceCSV('${escapeJsAttr(bill.inv)}')"><i data-lucide="download" class="w-4 h-4"></i> CSV</button>
+                ${status !== 'paid' ? `<button class="btn flex-1" style="background:var(--emerald);color:white" onclick="markBillPaid('${escapeJsAttr(bill.inv)}', ${total})"><i data-lucide="check-circle" class="w-4 h-4"></i> Mark Paid</button>` : ''}
             </div>
         `);
     };
@@ -5959,18 +5997,18 @@
 
             const tr = document.createElement('tr');
             tr.innerHTML = `
-                <td class="font-semibold">${item.name}</td>
-                <td style="color:var(--text-muted)">${item.category}</td>
-                <td style="color:var(--text-muted)">${item.type}</td>
+                <td class="font-semibold">${escapeHtml(item.name)}</td>
+                <td style="color:var(--text-muted)">${escapeHtml(item.category)}</td>
+                <td style="color:var(--text-muted)">${escapeHtml(item.type)}</td>
                 <td class="tabular font-bold" style="text-align:right; ${isLowStock(item)?'color: var(--rose);':''}">${item.qty.toLocaleString('en-IN')}</td>
-                <td style="color:var(--text-muted)">${item.unit}</td>
+                <td style="color:var(--text-muted)">${escapeHtml(item.unit)}</td>
                 <td class="tabular" style="text-align:right">₹ ${item.cost.toFixed(2)}</td>
                 <td class="tabular font-bold" style="text-align:right">₹ ${val.toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</td>
                 <td>${statusBadge}</td>
                 <td style="text-align:center">
                     <div class="flex items-center justify-center gap-2">
-                        <button class="btn-ghost p-1.5 rounded" onclick="openEditInventoryItemModal('${item.id || item._id}')"><i data-lucide="edit-2" class="w-3.5 h-3.5" style="color: var(--primary)"></i></button>
-                        <button class="btn-ghost p-1.5 rounded" onclick="deleteInventoryItem('${item.id || item._id}')"><i data-lucide="trash-2" class="w-3.5 h-3.5" style="color: var(--rose)"></i></button>
+                        <button class="btn-ghost p-1.5 rounded" onclick="openEditInventoryItemModal('${escapeJsAttr(item.id || item._id)}')"><i data-lucide="edit-2" class="w-3.5 h-3.5" style="color: var(--primary)"></i></button>
+                        <button class="btn-ghost p-1.5 rounded" onclick="deleteInventoryItem('${escapeJsAttr(item.id || item._id)}')"><i data-lucide="trash-2" class="w-3.5 h-3.5" style="color: var(--rose)"></i></button>
                     </div>
                 </td>
             `;
@@ -6014,9 +6052,9 @@
                 const total = item.qty * item.cost;
                 const status = isLowStock(item) ? '<span class="badge badge-outstanding">Low</span>' : '<span class="badge badge-paid">OK</span>';
                 tr.innerHTML = `
-                    <td class="font-semibold">${item.name}</td>
-                    <td style="color:var(--text-muted)">${item.category}</td>
-                    <td style="color:var(--text-muted)">${item.unit}</td>
+                    <td class="font-semibold">${escapeHtml(item.name)}</td>
+                    <td style="color:var(--text-muted)">${escapeHtml(item.category)}</td>
+                    <td style="color:var(--text-muted)">${escapeHtml(item.unit)}</td>
                     <td class="tabular" style="text-align:right">${(item.qty + 1000).toLocaleString('en-IN')}</td>
                     <td class="tabular" style="text-align:right">1,000</td>
                     <td class="tabular font-bold" style="text-align:right; ${isLowStock(item)?'color:var(--rose-text)':''}">${item.qty.toLocaleString('en-IN')}</td>
@@ -6046,11 +6084,11 @@
             div.style.border = '1px solid #f3c4ca';
             div.innerHTML = `
                 <div>
-                    <div class="font-semibold text-sm text-strong">${item.name}</div>
-                    <div class="text-xs text-muted" style="color: var(--text-muted)">Category: ${item.category}</div>
+                    <div class="font-semibold text-sm text-strong">${escapeHtml(item.name)}</div>
+                    <div class="text-xs text-muted" style="color: var(--text-muted)">Category: ${escapeHtml(item.category)}</div>
                 </div>
                 <div class="text-right">
-                    <div class="font-bold text-sm" style="color: var(--rose)">${item.qty} ${item.unit}</div>
+                    <div class="font-bold text-sm" style="color: var(--rose)">${item.qty} ${escapeHtml(item.unit)}</div>
                     <div class="text-[10px] font-bold uppercase tracking-wider text-rose" style="color:var(--rose)">Low Stock</div>
                 </div>
             `;
@@ -6165,9 +6203,9 @@
     window.openEditInventoryItemModal = function(id) {
         const item = INVENTORY_ITEMS.find(x => String(x.id || x._id) === String(id));
         if (!item) return;
-        const cats = DROPDOWN_SETTINGS.categories.map(c => `<option value="${c}" ${c===item.category?'selected':''}>${c}</option>`).join('');
-        const units = DROPDOWN_SETTINGS.units.map(u => `<option value="${u}" ${u===item.unit?'selected':''}>${u}</option>`).join('');
-        const types = DROPDOWN_SETTINGS.materialTypes.map(t => `<option value="${t}" ${t===item.type?'selected':''}>${t}</option>`).join('');
+        const cats = DROPDOWN_SETTINGS.categories.map(c => `<option value="${escapeHtml(c)}" ${c===item.category?'selected':''}>${escapeHtml(c)}</option>`).join('');
+        const units = DROPDOWN_SETTINGS.units.map(u => `<option value="${escapeHtml(u)}" ${u===item.unit?'selected':''}>${escapeHtml(u)}</option>`).join('');
+        const types = DROPDOWN_SETTINGS.materialTypes.map(t => `<option value="${escapeHtml(t)}" ${t===item.type?'selected':''}>${escapeHtml(t)}</option>`).join('');
 
         openModal(`
             <div class="font-serif text-2xl font-bold mb-1">Edit Stock / Item</div>
@@ -6175,7 +6213,7 @@
             <div class="space-y-4">
                 <div>
                     <label class="label">Item Name <span style="color:var(--rose)">*</span></label>
-                    <input class="input" id="ei-name" value="${item.name}" />
+                    <input class="input" id="ei-name" value="${escapeHtml(item.name)}" />
                 </div>
                 <div class="grid grid-cols-3 gap-3">
                     <div>
@@ -6309,12 +6347,12 @@
             const item = SHORTCUT_ITEMS[k];
             const tr = document.createElement('tr');
             tr.innerHTML = `
-                <td class="font-mono font-semibold">${k}</td>
-                <td>${item.desc}</td>
+                <td class="font-mono font-semibold">${escapeHtml(k)}</td>
+                <td>${escapeHtml(item.desc)}</td>
                 <td class="tabular" style="text-align:right">₹ ${item.price.toFixed(2)}</td>
-                <td>${item.unit}</td>
+                <td>${escapeHtml(item.unit)}</td>
                 <td style="text-align:center">
-                    <button class="btn-ghost p-1 rounded" onclick="deleteShortcutKey('${k}')"><i data-lucide="trash-2" class="w-3.5 h-3.5" style="color:var(--rose)"></i></button>
+                    <button class="btn-ghost p-1 rounded" onclick="deleteShortcutKey('${escapeJsAttr(k)}')"><i data-lucide="trash-2" class="w-3.5 h-3.5" style="color:var(--rose)"></i></button>
                 </td>
             `;
             tbody.appendChild(tr);
@@ -6343,7 +6381,7 @@
                     <div>
                         <label class="label">Default Unit</label>
                         <select class="select" id="nsh-unit">
-                            ${DROPDOWN_SETTINGS.units.map(u => `<option value="${u}">${u}</option>`).join('')}
+                            ${DROPDOWN_SETTINGS.units.map(u => `<option value="${escapeHtml(u)}">${escapeHtml(u)}</option>`).join('')}
                         </select>
                     </div>
                 </div>
@@ -6386,7 +6424,7 @@
         const dl = document.getElementById('billingItemShortcuts');
         if (dl) {
             dl.innerHTML = Object.keys(SHORTCUT_ITEMS).map(k => {
-                return `<option value="${k}">${SHORTCUT_ITEMS[k].desc}</option>`;
+                return `<option value="${escapeHtml(k)}">${escapeHtml(SHORTCUT_ITEMS[k].desc)}</option>`;
             }).join('');
         }
     }
@@ -6402,7 +6440,7 @@
                 span.style.background = 'var(--primary-soft)';
                 span.style.color = 'var(--primary-text)';
                 span.style.border = '1px solid #f3e0db';
-                span.innerHTML = `${opt} <i data-lucide="x" class="w-3 h-3 cursor-pointer text-rose hover:scale-110" onclick="deleteDropdownOption('${key}', '${opt}')"></i>`;
+                span.innerHTML = `${escapeHtml(opt)} <i data-lucide="x" class="w-3 h-3 cursor-pointer text-rose hover:scale-110" onclick="deleteDropdownOption('${escapeJsAttr(key)}', '${escapeJsAttr(opt)}')"></i>`;
                 list.appendChild(span);
             });
             lucide.createIcons({ nodes: [list] });
@@ -6568,19 +6606,19 @@
             const initials = (b.createdBy || '').charAt(0).toUpperCase();
             
             tr.innerHTML = `
-                <td class="font-mono font-semibold" style="color: var(--primary)">${b.inv}</td>
-                <td class="font-semibold">${b.customer}</td>
+                <td class="font-mono font-semibold" style="color: var(--primary)">${escapeHtml(b.inv)}</td>
+                <td class="font-semibold">${escapeHtml(b.customer)}</td>
                 <td class="admin-only-view">
                     <div class="flex items-center gap-2">
-                        <div class="w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold" style="background: var(--gold-soft); color: var(--gold-strong); border: 1px solid #ecd99a">${initials}</div>
-                        <span class="text-sm font-semibold">${b.createdBy||''}</span>
+                        <div class="w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold" style="background: var(--gold-soft); color: var(--gold-strong); border: 1px solid #ecd99a">${escapeHtml(initials)}</div>
+                        <span class="text-sm font-semibold">${escapeHtml(b.createdBy||'')}</span>
                     </div>
                 </td>
                 <td class="tabular font-bold" style="text-align: right">₹ ${Number(b.total).toLocaleString('en-IN')}</td>
-                <td><span class="badge ${badgeClass}">${b.status}</span></td>
+                <td><span class="badge ${badgeClass}">${escapeHtml(b.status)}</span></td>
                 <td style="white-space:nowrap">
-                    <button class="btn btn-ghost p-1" title="Edit" onclick="event.stopPropagation();window.openEditBill('${b.inv}')"><i data-lucide="pencil" class="w-3.5 h-3.5" style="color:var(--primary)"></i></button>
-                    <button class="btn btn-ghost p-1" title="View" onclick="event.stopPropagation();window.openBillDetailsByName('${b.inv}')"><i data-lucide="eye" class="w-3.5 h-3.5" style="color:var(--text-muted)"></i></button>
+                    <button class="btn btn-ghost p-1" title="Edit" onclick="event.stopPropagation();window.openEditBill('${escapeJsAttr(b.inv)}')"><i data-lucide="pencil" class="w-3.5 h-3.5" style="color:var(--primary)"></i></button>
+                    <button class="btn btn-ghost p-1" title="View" onclick="event.stopPropagation();window.openBillDetailsByName('${escapeJsAttr(b.inv)}')"><i data-lucide="eye" class="w-3.5 h-3.5" style="color:var(--text-muted)"></i></button>
                 </td>
             `;
             lucide.createIcons({ nodes: [tr] });
@@ -7464,15 +7502,15 @@
                         <div class="font-serif text-2xl font-bold mb-1">GST Invoice Updated!</div>
                         <div class="text-sm mb-5" style="color:var(--text-muted)">GST bill updated and saved successfully.</div>
                         <div style="background:var(--surface-tint);border:1px solid var(--border);border-radius:14px;padding:18px;margin-bottom:20px">
-                            <div class="flex justify-between mb-2"><span style="color:var(--text-muted)">Invoice #</span><span class="font-mono font-bold" style="color:var(--primary)">${savedInvId}</span></div>
-                            <div class="flex justify-between mb-2"><span style="color:var(--text-muted)">Buyer Company</span><span class="font-semibold">${buyerCompany}</span></div>
-                            <div class="flex justify-between mb-2"><span style="color:var(--text-muted)">GSTIN</span><span class="font-mono">${buyerGSTIN}</span></div>
-                            <div class="flex justify-between mb-2"><span style="color:var(--text-muted)">Date</span><span>${invoiceDate}</span></div>
+                            <div class="flex justify-between mb-2"><span style="color:var(--text-muted)">Invoice #</span><span class="font-mono font-bold" style="color:var(--primary)">${escapeHtml(savedInvId)}</span></div>
+                            <div class="flex justify-between mb-2"><span style="color:var(--text-muted)">Buyer Company</span><span class="font-semibold">${escapeHtml(buyerCompany)}</span></div>
+                            <div class="flex justify-between mb-2"><span style="color:var(--text-muted)">GSTIN</span><span class="font-mono">${escapeHtml(buyerGSTIN)}</span></div>
+                            <div class="flex justify-between mb-2"><span style="color:var(--text-muted)">Date</span><span>${escapeHtml(invoiceDate)}</span></div>
                             <div class="flex justify-between mt-3 pt-3 border-t" style="border-color:var(--border)"><span style="color:var(--text-muted)">Grand Total</span><span class="font-serif font-bold text-xl" style="color:var(--primary)">₹ ${grandTotalVal.toLocaleString('en-IN', {minimumFractionDigits:2})}</span></div>
                         </div>
                         <div class="grid grid-cols-2 gap-2 mb-3">
-                            <button class="btn btn-secondary text-sm" onclick="window.printGstInvoice('${savedInvId}');closeModal()"><i data-lucide="printer" class="w-4 h-4"></i> Print Bill</button>
-                            <button class="btn btn-secondary text-sm" onclick="window.downloadGstInvoicePDF('${savedInvId}');closeModal()"><i data-lucide="download" class="w-4 h-4"></i> Download PDF</button>
+                            <button class="btn btn-secondary text-sm" onclick="window.printGstInvoice('${escapeJsAttr(savedInvId)}');closeModal()"><i data-lucide="printer" class="w-4 h-4"></i> Print Bill</button>
+                            <button class="btn btn-secondary text-sm" onclick="window.downloadGstInvoicePDF('${escapeJsAttr(savedInvId)}');closeModal()"><i data-lucide="download" class="w-4 h-4"></i> Download PDF</button>
                         </div>
                         <button class="btn btn-primary w-full" onclick="closeModal()"><i data-lucide="check" class="w-4 h-4"></i> Done</button>
                     `);
@@ -7499,15 +7537,15 @@
                         <div class="font-serif text-2xl font-bold mb-1">GST Invoice Generated!</div>
                         <div class="text-sm mb-5" style="color:var(--text-muted)">GST bill registered and saved successfully.</div>
                         <div style="background:var(--surface-tint);border:1px solid var(--border);border-radius:14px;padding:18px;margin-bottom:20px">
-                            <div class="flex justify-between mb-2"><span style="color:var(--text-muted)">Invoice #</span><span class="font-mono font-bold" style="color:var(--primary)">${invNum}</span></div>
-                            <div class="flex justify-between mb-2"><span style="color:var(--text-muted)">Buyer Company</span><span class="font-semibold">${buyerCompany}</span></div>
-                            <div class="flex justify-between mb-2"><span style="color:var(--text-muted)">GSTIN</span><span class="font-mono">${buyerGSTIN}</span></div>
-                            <div class="flex justify-between mb-2"><span style="color:var(--text-muted)">Date</span><span>${invoiceDate}</span></div>
+                            <div class="flex justify-between mb-2"><span style="color:var(--text-muted)">Invoice #</span><span class="font-mono font-bold" style="color:var(--primary)">${escapeHtml(invNum)}</span></div>
+                            <div class="flex justify-between mb-2"><span style="color:var(--text-muted)">Buyer Company</span><span class="font-semibold">${escapeHtml(buyerCompany)}</span></div>
+                            <div class="flex justify-between mb-2"><span style="color:var(--text-muted)">GSTIN</span><span class="font-mono">${escapeHtml(buyerGSTIN)}</span></div>
+                            <div class="flex justify-between mb-2"><span style="color:var(--text-muted)">Date</span><span>${escapeHtml(invoiceDate)}</span></div>
                             <div class="flex justify-between mt-3 pt-3 border-t" style="border-color:var(--border)"><span style="color:var(--text-muted)">Grand Total</span><span class="font-serif font-bold text-xl" style="color:var(--primary)">₹ ${grandTotalVal.toLocaleString('en-IN', {minimumFractionDigits:2})}</span></div>
                         </div>
                         <div class="grid grid-cols-2 gap-2 mb-3">
-                            <button class="btn btn-secondary text-sm" onclick="window.printGstInvoice('${invNum}');closeModal()"><i data-lucide="printer" class="w-4 h-4"></i> Print Bill</button>
-                            <button class="btn btn-secondary text-sm" onclick="window.downloadGstInvoicePDF('${invNum}');closeModal()"><i data-lucide="download" class="w-4 h-4"></i> Download PDF</button>
+                            <button class="btn btn-secondary text-sm" onclick="window.printGstInvoice('${escapeJsAttr(invNum)}');closeModal()"><i data-lucide="printer" class="w-4 h-4"></i> Print Bill</button>
+                            <button class="btn btn-secondary text-sm" onclick="window.downloadGstInvoicePDF('${escapeJsAttr(invNum)}');closeModal()"><i data-lucide="download" class="w-4 h-4"></i> Download PDF</button>
                         </div>
                         <button class="btn btn-primary w-full" onclick="closeModal()"><i data-lucide="check" class="w-4 h-4"></i> Done</button>
                     `);
@@ -7540,12 +7578,12 @@
                         <div class="font-serif text-2xl font-bold mb-1">Invoice Saved Offline (Server Unavailable)</div>
                         <div class="text-sm mb-5" style="color:var(--text-muted)">Saved locally. Syncing will resume when online.</div>
                         <div style="background:var(--surface-tint);border:1px solid var(--border);border-radius:14px;padding:18px;margin-bottom:20px">
-                            <div class="flex justify-between mb-2"><span style="color:var(--text-muted)">Invoice # <span style="font-weight:400">(provisional, pending sync)</span></span><span class="font-mono font-bold" style="color:var(--primary)">${invNum}</span></div>
-                            <div class="flex justify-between mb-2"><span style="color:var(--text-muted)">Buyer Company</span><span class="font-semibold">${buyerCompany}</span></div>
+                            <div class="flex justify-between mb-2"><span style="color:var(--text-muted)">Invoice # <span style="font-weight:400">(provisional, pending sync)</span></span><span class="font-mono font-bold" style="color:var(--primary)">${escapeHtml(invNum)}</span></div>
+                            <div class="flex justify-between mb-2"><span style="color:var(--text-muted)">Buyer Company</span><span class="font-semibold">${escapeHtml(buyerCompany)}</span></div>
                             <div class="flex justify-between mt-3 pt-3 border-t" style="border-color:var(--border)"><span style="color:var(--text-muted)">Grand Total</span><span class="font-serif font-bold text-xl" style="color:var(--primary)">₹ ${grandTotalVal.toLocaleString('en-IN', {minimumFractionDigits:2})}</span></div>
                         </div>
                         <div class="flex gap-2">
-                            <button class="btn btn-secondary flex-1" onclick="window.printGstInvoice('${invNum}');closeModal()"><i data-lucide="printer" class="w-4 h-4"></i> Print</button>
+                            <button class="btn btn-secondary flex-1" onclick="window.printGstInvoice('${escapeJsAttr(invNum)}');closeModal()"><i data-lucide="printer" class="w-4 h-4"></i> Print</button>
                             <button class="btn btn-primary flex-1" onclick="closeModal()"><i data-lucide="check" class="w-4 h-4"></i> Done</button>
                         </div>
                     `);
@@ -7609,19 +7647,19 @@
             const statusClass = b.status && b.status.toLowerCase().includes('paid') ? 'badge-paid' : (b.status && b.status.toLowerCase().includes('partial') ? 'badge-partial' : 'badge-outstanding');
             
             tr.innerHTML = `
-                <td class="font-mono font-bold" style="color:var(--primary)">${b.inv}</td>
-                <td style="color:var(--text-muted)">${formatShortDate(b.date)}</td>
-                <td class="font-semibold">${b.buyerCompany || b.customer || '—'}</td>
+                <td class="font-mono font-bold" style="color:var(--primary)">${escapeHtml(b.inv)}</td>
+                <td style="color:var(--text-muted)">${escapeHtml(formatShortDate(b.date))}</td>
+                <td class="font-semibold">${escapeHtml(b.buyerCompany || b.customer || '—')}</td>
                 <td class="text-right font-mono">₹ ${totalTaxable.toLocaleString('en-IN', {minimumFractionDigits:2})}</td>
                 <td class="text-right font-mono">₹ ${totalTax.toLocaleString('en-IN', {minimumFractionDigits:2})}</td>
                 <td class="text-right font-mono font-bold" style="color:var(--text-strong)">₹ ${grandTotal.toLocaleString('en-IN', {minimumFractionDigits:2})}</td>
                 <td class="text-right font-mono">₹ ${paid.toLocaleString('en-IN', {minimumFractionDigits:2})}</td>
-                <td><span class="badge ${statusClass}">${b.status || 'Credit'}</span></td>
+                <td><span class="badge ${statusClass}">${escapeHtml(b.status || 'Credit')}</span></td>
                 <td class="text-center py-2">
                     <div class="flex items-center justify-center gap-1.5" onclick="event.stopPropagation()">
-                        <button class="btn btn-ghost p-1 rounded" onclick="window.printGstInvoice('${b.inv}')" title="Print Invoice"><i data-lucide="printer" class="w-4 h-4"></i></button>
-                        <button class="btn btn-ghost p-1 rounded" onclick="window.downloadGstInvoicePDF('${b.inv}')" title="Download PDF"><i data-lucide="download" class="w-4 h-4"></i></button>
-                        <button class="btn btn-ghost p-1 rounded admin-only-view" onclick="deleteGstInvoice('${b.inv}')" title="Delete Bill"><i data-lucide="trash-2" class="w-4 h-4" style="color:var(--rose)"></i></button>
+                        <button class="btn btn-ghost p-1 rounded" onclick="window.printGstInvoice('${escapeJsAttr(b.inv)}')" title="Print Invoice"><i data-lucide="printer" class="w-4 h-4"></i></button>
+                        <button class="btn btn-ghost p-1 rounded" onclick="window.downloadGstInvoicePDF('${escapeJsAttr(b.inv)}')" title="Download PDF"><i data-lucide="download" class="w-4 h-4"></i></button>
+                        <button class="btn btn-ghost p-1 rounded admin-only-view" onclick="deleteGstInvoice('${escapeJsAttr(b.inv)}')" title="Delete Bill"><i data-lucide="trash-2" class="w-4 h-4" style="color:var(--rose)"></i></button>
                     </div>
                 </td>
             `;
@@ -7658,8 +7696,8 @@
             return `
                 <div class="flex justify-between items-start py-2 border-b" style="border-color:var(--border)">
                     <div>
-                        <div class="text-sm font-semibold">${item.name}</div>
-                        <div class="text-xs text-muted font-mono">HSN: ${item.hsn || '—'} · ${item.qty} ${item.unit} × ₹${item.price}</div>
+                        <div class="text-sm font-semibold">${escapeHtml(item.name)}</div>
+                        <div class="text-xs text-muted font-mono">HSN: ${escapeHtml(item.hsn || '—')} · ${item.qty} ${escapeHtml(item.unit)} × ₹${item.price}</div>
                     </div>
                     <div class="text-right">
                         <div class="text-sm font-bold">₹ ${item.amount.toLocaleString('en-IN', {minimumFractionDigits:2})}</div>
@@ -7673,11 +7711,11 @@
         
         openModal(`
             <div class="flex items-center justify-between mb-1">
-                <div class="font-mono font-bold text-lg" style="color:var(--primary)">${bill.inv} (GST Invoice)</div>
-                <span class="badge ${bill.status === 'Paid' ? 'badge-paid' : 'badge-outstanding'}">${bill.status}</span>
+                <div class="font-mono font-bold text-lg" style="color:var(--primary)">${escapeHtml(bill.inv)} (GST Invoice)</div>
+                <span class="badge ${bill.status === 'Paid' ? 'badge-paid' : 'badge-outstanding'}">${escapeHtml(bill.status)}</span>
             </div>
-            <div class="font-serif text-xl font-bold mb-1">${bill.buyerCompany || bill.customer}</div>
-            <div class="text-xs mb-4 text-muted">GSTIN: ${bill.buyerGSTIN} · Place of Supply: ${bill.placeOfSupply}</div>
+            <div class="font-serif text-xl font-bold mb-1">${escapeHtml(bill.buyerCompany || bill.customer)}</div>
+            <div class="text-xs mb-4 text-muted">GSTIN: ${escapeHtml(bill.buyerGSTIN)} · Place of Supply: ${escapeHtml(bill.placeOfSupply)}</div>
             
             <div class="grid grid-cols-3 gap-3 mb-4">
                 <div style="background:var(--surface-tint);border-radius:10px;padding:12px">
@@ -7711,8 +7749,8 @@
             </div>
             
             <div class="flex gap-2 mt-5 pt-3 border-t" style="border-color:var(--border)">
-                <button class="btn btn-secondary flex-1" onclick="window.printGstInvoice('${bill.inv}');closeModal()"><i data-lucide="printer" class="w-4 h-4"></i> Print</button>
-                <button class="btn btn-secondary flex-1" onclick="window.downloadGstInvoicePDF('${bill.inv}');closeModal()"><i data-lucide="download" class="w-4 h-4"></i> PDF</button>
+                <button class="btn btn-secondary flex-1" onclick="window.printGstInvoice('${escapeJsAttr(bill.inv)}');closeModal()"><i data-lucide="printer" class="w-4 h-4"></i> Print</button>
+                <button class="btn btn-secondary flex-1" onclick="window.downloadGstInvoicePDF('${escapeJsAttr(bill.inv)}');closeModal()"><i data-lucide="download" class="w-4 h-4"></i> PDF</button>
                 <button class="btn btn-primary flex-1" onclick="closeModal()"><i data-lucide="check" class="w-4 h-4"></i> Done</button>
             </div>
         `);
