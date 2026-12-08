@@ -440,7 +440,9 @@
         try {
             if (global.SFVendorLoader) await global.SFVendorLoader.ensurePdfLibs();
             const ctx = getContext();
-            const logo = typeof ctx.getLogoBase64 === 'function' ? ctx.getLogoBase64() : '';
+            const logo = typeof ctx.ensureLogoBase64 === 'function'
+                ? await ctx.ensureLogoBase64()
+                : (typeof ctx.getLogoBase64 === 'function' ? ctx.getLogoBase64() : '');
             const settings = Object.assign({}, ctx.getStoreSettings ? ctx.getStoreSettings() : {}, currentStatementData.storeSettings || {});
             const filename = global.SFStatementPDF.downloadStatementPDF(currentStatementData.statement, settings, logo);
             showToast('Downloaded ' + filename, 'check-circle');
@@ -450,13 +452,16 @@
         }
     }
 
-    function printCurrentStatement() {
+    async function printCurrentStatement() {
         if (!currentStatementData || !currentStatementData.statement) {
             showToast('Generate a statement first', 'alert-circle');
             return;
         }
         const ctx = getContext();
-        const logo = typeof ctx.getLogoBase64 === 'function' ? ctx.getLogoBase64() : '';
+        let logo = typeof ctx.getLogoBase64 === 'function' ? ctx.getLogoBase64() : '';
+        if (!logo && typeof ctx.ensureLogoBase64 === 'function') {
+            logo = await ctx.ensureLogoBase64();
+        }
         const settings = Object.assign({}, ctx.getStoreSettings ? ctx.getStoreSettings() : {}, currentStatementData.storeSettings || {});
         const html = global.SFStatementPDF.renderStatementPrintHtml(currentStatementData.statement, settings, logo);
         const frame = document.createElement('iframe');
@@ -583,8 +588,11 @@
                     params.set('to', mTo.value);
                 }
                 try {
+                    if (global.SFVendorLoader) await global.SFVendorLoader.ensurePdfLibs();
                     const data = await apiFetchJson('/reports/customer-statement?' + params.toString());
-                    const logo = typeof ctx.getLogoBase64 === 'function' ? ctx.getLogoBase64() : '';
+                    const logo = typeof ctx.ensureLogoBase64 === 'function'
+                        ? await ctx.ensureLogoBase64()
+                        : (typeof ctx.getLogoBase64 === 'function' ? ctx.getLogoBase64() : '');
                     const settings = Object.assign({}, ctx.getStoreSettings ? ctx.getStoreSettings() : {}, data.storeSettings || {});
                     const fn = global.SFStatementPDF.downloadStatementPDF(data.statement, settings, logo);
                     showToast('Downloaded ' + fn, 'check-circle');
@@ -722,7 +730,9 @@
         const collectedStatements = [];
         const usedFilenames = new Set();
         const ctx = getContext();
-        const logo = typeof ctx.getLogoBase64 === 'function' ? ctx.getLogoBase64() : '';
+        const logo = typeof ctx.ensureLogoBase64 === 'function'
+            ? await ctx.ensureLogoBase64()
+            : (typeof ctx.getLogoBase64 === 'function' ? ctx.getLogoBase64() : '');
         const localSettings = ctx.getStoreSettings ? ctx.getStoreSettings() : {};
         let mergedSettings = localSettings;
 
@@ -1043,7 +1053,9 @@
             try {
                 if (global.SFVendorLoader) await global.SFVendorLoader.ensurePdfLibs();
                 const ctx = getContext();
-                const logo = typeof ctx.getLogoBase64 === 'function' ? ctx.getLogoBase64() : '';
+                const logo = typeof ctx.ensureLogoBase64 === 'function'
+                    ? await ctx.ensureLogoBase64()
+                    : (typeof ctx.getLogoBase64 === 'function' ? ctx.getLogoBase64() : '');
                 const settings = ctx.getStoreSettings ? ctx.getStoreSettings() : {};
                 const fn = global.SFStatementPDF.downloadDirectoryPDF(rows, settings, logo, 'Smart_Friends_Customer_Directory.pdf');
                 showToast('Downloaded ' + fn, 'check-circle');

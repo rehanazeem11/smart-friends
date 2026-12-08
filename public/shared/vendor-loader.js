@@ -8,10 +8,10 @@
     'use strict';
 
     const URLS = {
-        jspdf: 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js',
-        autotable: 'https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js',
-        jszip: 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js',
-        exceljs: 'https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js'
+        jspdf: '/vendor/jspdf-2.5.1.umd.min.js?v=1',
+        autotable: '/vendor/jspdf.plugin.autotable-3.8.2.min.js?v=1',
+        jszip: '/vendor/jszip-3.10.1.min.js?v=1',
+        exceljs: '/vendor/exceljs-4.4.0.min.js?v=1'
     };
 
     const inFlight = new Map();

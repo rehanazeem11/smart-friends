@@ -5,6 +5,16 @@
     { "src": "public/**", "use": "@vercel/static" }
   ],
   "routes": [
+    {
+      "src": "/vendor/(.*)",
+      "dest": "/public/vendor/$1",
+      "headers": { "cache-control": "public, max-age=31536000, immutable" }
+    },
+    {
+      "src": "/(shared/.*|app\\.js|styles\\.css|tailwind-static\\.css|sf-logo\\.png)",
+      "dest": "/public/$1",
+      "headers": { "cache-control": "public, max-age=86400, must-revalidate" }
+    },
     { "src": "/(.*)", "dest": "/server.js" }
   ]
 }

@@ -40,13 +40,31 @@ app.use(express.json({ limit: '10mb' }));
 app.use(cookieParser());
 
 // Serve frontend files (public/ only — never the server code or models)
-app.use(express.static(path.join(__dirname, 'public')));
+app.use(express.static(path.join(__dirname, 'public'), {
+    setHeaders: (res, filePath) => {
+        const normalized = filePath.replace(/\\/g, '/');
+        if (normalized.endsWith('.html')) {
+            res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+        } else if (normalized.includes('/public/vendor/')) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        } else if (/\.(js|css|png|jpg|jpeg|svg|ico|woff2?)$/i.test(normalized)) {
+            res.setHeader('Cache-Control', 'public, max-age=86400, must-revalidate');
+        }
+    }
+}));
+
+// Never cache dynamic API JSON responses in browser HTTP cache
+app.use('/api', (req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+});
 
 // Tells the page which hostname counts as "the website" so it can add the
 // web-mode class client-side (see the inline detector at the top of
 // friends_printing_mobile_new_1.html's <body>). Not under /api — must be
 // reachable before login.
 app.get('/config.js', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     res.type('application/javascript').send(`window.SF_WEB_DOMAIN = ${JSON.stringify(process.env.WEB_DOMAIN || '')};`);
 });
 
@@ -55,8 +73,14 @@ app.get('/config.js', (req, res) => {
 // frontend to maintain. GET /web exists purely so web mode can be reached
 // locally without a WEB_DOMAIN hostname match.
 const APP_HTML = path.join(__dirname, 'public', 'friends_printing_mobile_new_1.html');
-app.get('/', (req, res) => res.sendFile(APP_HTML));
-app.get('/web', (req, res) => res.sendFile(APP_HTML));
+app.get('/', (req, res) => {
+    res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+    res.sendFile(APP_HTML);
+});
+app.get('/web', (req, res) => {
+    res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+    res.sendFile(APP_HTML);
+});
 
 // ============ AUTH ============
 const BCRYPT_RE = /^\$2[aby]\$\d{2}\$/;

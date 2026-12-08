@@ -339,7 +339,7 @@
             <tr>
                 <td>
                     <div style="margin-bottom: 10px;">
-                        <img src="${logoBase64}" style="width: 100%; max-width: 480px; height: auto; object-fit: contain;" alt="SMART FRIENDS Logo">
+                        <img src="${logoBase64 || '/sf-logo.png'}" style="width: 100%; max-width: 480px; height: auto; object-fit: contain;" alt="SMART FRIENDS Logo">
                     </div>
                     ${(storeSettings && storeSettings.address) ? `<div style="margin-top: 5px; font-size: 11px;">${storeSettings.address.replace(/\n/g, '<br>')}</div>` : ''}
                     ${(storeSettings && storeSettings.showPhoneOnInvoice && storeSettings.phone) ? `<div style="margin-top: 5px; font-size: 11px;">Phone: ${storeSettings.phone}</div>` : ''}
@@ -480,7 +480,7 @@
             
             // Draw logo image
             try {
-                doc.addImage(logoBase64, 'PNG', 14, 12, 120, 22.8);
+                if (logoBase64) doc.addImage(logoBase64, 'PNG', 14, 12, 120, 22.8);
             } catch (e) {
                 console.error("Failed to add logo image to PDF", e);
             }
@@ -912,7 +912,7 @@
                 <td class="info-col-left">
                     <div class="seller-block">
                         <div style="margin-bottom: 6px;">
-                            <img src="${logoBase64}" style="width: 100%; max-width: 380px; height: auto; object-fit: contain;" alt="Smart Friends Logo">
+                            <img src="${logoBase64 || '/sf-logo.png'}" style="width: 100%; max-width: 380px; height: auto; object-fit: contain;" alt="Smart Friends Logo">
                         </div>
                         <div style="font-size: 10px; line-height: 14px; margin-top: 6px;">
                             ${(storeSettings && storeSettings.address) ? `<strong>Address:</strong><br>${storeSettings.address.replace(/\n/g, '<br>')}<br>` : ''}
@@ -1202,7 +1202,7 @@
             // Seller Block
             // Draw logo image at top-left
             try {
-                doc.addImage(logoBase64, 'PNG', 11.5, 18.5, 92, 17.5);
+                if (logoBase64) doc.addImage(logoBase64, 'PNG', 11.5, 18.5, 92, 17.5);
             } catch(e) {
                 console.error('Logo add failed', e);
             }
