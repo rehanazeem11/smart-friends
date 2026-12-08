@@ -40,8 +40,10 @@ app.use(compression()); // gzip responses; /api/bills is large
 app.use(express.json({ limit: '10mb' }));
 app.use(cookieParser());
 
+const PUBLIC_DIR = path.join(__dirname, 'public');
+
 // Serve frontend files (public/ only — never the server code or models)
-app.use(express.static(path.join(__dirname, 'public'), {
+app.use(express.static(PUBLIC_DIR, {
     setHeaders: (res, filePath) => {
         const normalized = filePath.replace(/\\/g, '/');
         if (normalized.endsWith('.html')) {
@@ -73,14 +75,14 @@ app.get('/config.js', (req, res) => {
 // web-mode class), so both routes serve the identical file — no separate
 // frontend to maintain. GET /web exists purely so web mode can be reached
 // locally without a WEB_DOMAIN hostname match.
-const APP_HTML = path.join(__dirname, 'public', 'friends_printing_mobile_new_1.html');
+const APP_HTML_FILE = 'friends_printing_mobile_new_1.html';
 app.get('/', (req, res) => {
     res.setHeader('Cache-Control', 'no-cache, must-revalidate');
-    res.sendFile(APP_HTML);
+    res.sendFile(APP_HTML_FILE, { root: PUBLIC_DIR });
 });
 app.get('/web', (req, res) => {
     res.setHeader('Cache-Control', 'no-cache, must-revalidate');
-    res.sendFile(APP_HTML);
+    res.sendFile(APP_HTML_FILE, { root: PUBLIC_DIR });
 });
 
 // Lightweight short-TTL cache for rarely changing Settings documents (instantly
