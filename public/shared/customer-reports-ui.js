@@ -52,6 +52,26 @@
         if (typeof ctx.toast === 'function') ctx.toast(msg, icon);
     }
 
+    function attachDebouncedSearch(inputEl, handler, delayMs = 180) {
+        if (!inputEl) return;
+        let timer = null;
+        const runNow = () => {
+            if (timer) { clearTimeout(timer); timer = null; }
+            handler(inputEl.value);
+        };
+        inputEl.addEventListener('input', () => {
+            if (!inputEl.value) {
+                runNow();
+                return;
+            }
+            if (timer) clearTimeout(timer);
+            timer = setTimeout(() => { timer = null; handler(inputEl.value); }, delayMs);
+        });
+        inputEl.addEventListener('keydown', e => {
+            if (e.key === 'Enter') runNow();
+        });
+    }
+
     async function apiFetchJson(path, signal) {
         const ctx = getContext();
         const apiBase = typeof ctx.getApiBase === 'function' ? ctx.getApiBase() : '/api';
@@ -412,12 +432,13 @@
         }
     }
 
-    function downloadCurrentStatementPdf() {
+    async function downloadCurrentStatementPdf() {
         if (!currentStatementData || !currentStatementData.statement) {
             showToast('Generate a statement first', 'alert-circle');
             return;
         }
         try {
+            if (global.SFVendorLoader) await global.SFVendorLoader.ensurePdfLibs();
             const ctx = getContext();
             const logo = typeof ctx.getLogoBase64 === 'function' ? ctx.getLogoBase64() : '';
             const settings = Object.assign({}, ctx.getStoreSettings ? ctx.getStoreSettings() : {}, currentStatementData.storeSettings || {});
@@ -638,6 +659,15 @@
         if (bulkRunning) return;
         const format = formatArg || 'zip';
         bulkLastFormat = format;
+        try {
+            if (global.SFVendorLoader) {
+                await global.SFVendorLoader.ensurePdfLibs();
+                if (format === 'zip') await global.SFVendorLoader.ensureJsZip();
+            }
+        } catch (err) {
+            showToast(err.message || 'Export library failed to load. Check internet connection.', 'alert-circle');
+            return;
+        }
         if (format === 'zip' && typeof global.JSZip !== 'function') {
             showToast('JSZip library not loaded. Check internet connection.', 'alert-circle');
             return;
@@ -917,8 +947,8 @@
         if (statementInitialized) return;
         statementInitialized = true;
 
-        document.getElementById('cs-customer-search')?.addEventListener('input', e => {
-            renderCustomerDropdownOptions(e.target.value);
+        attachDebouncedSearch(document.getElementById('cs-customer-search'), val => {
+            renderCustomerDropdownOptions(val);
         });
         document.getElementById('cs-customer-select')?.addEventListener('change', e => {
             selectedCustId = e.target.value;
@@ -953,7 +983,7 @@
             if (fromEl) fromEl.disabled = e.target.checked;
             if (toEl) toEl.disabled = e.target.checked;
         });
-        document.getElementById('bulk-search')?.addEventListener('input', renderBulkCustomerList);
+        attachDebouncedSearch(document.getElementById('bulk-search'), renderBulkCustomerList);
         document.getElementById('bulk-filter-status')?.addEventListener('change', renderBulkCustomerList);
         document.getElementById('bulk-select-all')?.addEventListener('click', () => {
             getFilteredBulkCustomers().forEach(c => bulkSelectedIds.add(c.customerId));
@@ -985,7 +1015,7 @@
         if (dirInitialized) return;
         dirInitialized = true;
 
-        document.getElementById('dir-search')?.addEventListener('input', renderDirectoryTable);
+        attachDebouncedSearch(document.getElementById('dir-search'), renderDirectoryTable);
         document.getElementById('dir-filter-status')?.addEventListener('change', renderDirectoryTable);
         document.getElementById('dir-show-archived')?.addEventListener('change', renderDirectoryTable);
         document.getElementById('dir-refresh-btn')?.addEventListener('click', async () => {
@@ -1007,10 +1037,11 @@
             global.SFDirectoryExport.downloadDirectoryCsv(rows, 'Smart_Friends_Customer_Directory.csv');
             showToast('Customer Directory CSV downloaded', 'check-circle');
         });
-        document.getElementById('dir-export-pdf-btn')?.addEventListener('click', () => {
+        document.getElementById('dir-export-pdf-btn')?.addEventListener('click', async () => {
             const rows = getRowsForDirectoryExport();
             if (!rows.length) { showToast('No customers selected to export', 'alert-circle'); return; }
             try {
+                if (global.SFVendorLoader) await global.SFVendorLoader.ensurePdfLibs();
                 const ctx = getContext();
                 const logo = typeof ctx.getLogoBase64 === 'function' ? ctx.getLogoBase64() : '';
                 const settings = ctx.getStoreSettings ? ctx.getStoreSettings() : {};
@@ -1025,6 +1056,7 @@
             const rows = getRowsForDirectoryExport();
             if (!rows.length) { showToast('No customers selected to export', 'alert-circle'); return; }
             try {
+                if (global.SFVendorLoader) await global.SFVendorLoader.ensureExcelJS();
                 await global.SFDirectoryExport.downloadDirectoryExcel(rows, 'Smart_Friends_Customer_Directory.xlsx');
                 showToast('Customer Directory Excel (.xlsx) downloaded', 'check-circle');
             } catch (e) {

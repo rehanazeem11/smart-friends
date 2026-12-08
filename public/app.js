@@ -179,6 +179,27 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
     // browser was ever in web mode.
     const WEB_MODE_HIDDEN_PAGES = ['dashboard', 'gst-billing', 'staff', 'expenses', 'inventory', 'reports', 'settings'];
 
+    function attachDebouncedSearch(inputEl, handler, delayMs = 180) {
+        if (!inputEl || inputEl.dataset.sfSearchBound === '1') return;
+        inputEl.dataset.sfSearchBound = '1';
+        let timer = null;
+        const runNow = () => {
+            if (timer) { clearTimeout(timer); timer = null; }
+            handler();
+        };
+        inputEl.addEventListener('input', () => {
+            if (!inputEl.value) {
+                runNow();
+                return;
+            }
+            if (timer) clearTimeout(timer);
+            timer = setTimeout(() => { timer = null; handler(); }, delayMs);
+        });
+        inputEl.addEventListener('keydown', e => {
+            if (e.key === 'Enter') runNow();
+        });
+    }
+
     function goto(pageId) {
         if (isWebMode() && WEB_MODE_HIDDEN_PAGES.includes(pageId)) {
             pageId = 'new-bill';
@@ -190,11 +211,21 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
         if (page) page.classList.add('active');
         const nav = document.querySelector(`.nav-item[data-page="${pageId}"]`);
         if (nav) nav.classList.add('active');
-        
+
+        if (pageId === 'new-bill') {
+            const billDateEl = document.getElementById('billDate');
+            if (billDateEl && !billDateEl.value) billDateEl.value = localDateStr(new Date());
+        }
+
         document.querySelectorAll('.mobile-nav-item').forEach(mn => mn.classList.remove('active'));
         const mNav = document.querySelector(`.mobile-nav-item[data-page="${pageId}"]`);
-        if (mNav) mNav.classList.add('active');
-        
+        if (mNav) {
+            mNav.classList.add('active');
+        } else {
+            const moreBtn = document.querySelector('.mobile-nav-item:last-child');
+            if (moreBtn) moreBtn.classList.add('active');
+        }
+
         if (pageId === 'reports' && typeof generateReport === 'function') {
             generateReport();
         } else if (pageId === 'bills' && typeof renderBills === 'function') {
@@ -213,9 +244,10 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
             if (typeof updateDashboardStats === 'function') updateDashboardStats();
             if (typeof renderDashboardLowStock === 'function') renderDashboardLowStock();
         }
-        
+
         window.scrollTo(0,0);
     }
+    window.goto = goto;
     document.querySelectorAll('.nav-item').forEach(item => {
         item.addEventListener('click', () => goto(item.dataset.page));
     });
@@ -231,6 +263,9 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
             const clicked = evt.target.closest('button');
             if (clicked) clicked.classList.add('active');
         }
+        const mobileAvatar = document.getElementById('mobileUserAvatar');
+        const mobileName = document.getElementById('mobileUserName');
+        const mobileRole = document.getElementById('mobileUserRole');
         if (role === 'staff') {
             const staffName = (staffData && staffData.name) ? staffData.name : 'Staff';
             const staffInitial = staffName.charAt(0).toUpperCase();
@@ -239,11 +274,15 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
             document.getElementById('userRole').textContent = 'Staff';
             document.getElementById('userAvatar').textContent = staffInitial;
             document.getElementById('greetName').textContent = firstName;
+            if (mobileAvatar) mobileAvatar.textContent = staffInitial;
+            if (mobileName) mobileName.textContent = staffName;
+            if (mobileRole) mobileRole.textContent = 'Staff';
             const allowed = ['dashboard','new-bill','customers','bills','gst-billing'];
             const current = document.querySelector('.page.active')?.id.replace('page-','');
             if (!allowed.includes(current)) goto('dashboard');
             document.querySelectorAll('.admin-only-view').forEach(el => el.style.display='none');
             document.querySelectorAll('.staff-only-view').forEach(el => el.style.display='');
+            document.querySelectorAll('.mobile-more-drawer .staff-hidden').forEach(el => { el.style.display = 'none'; });
         } else {
             const adminName = (staffData && staffData.name) ? staffData.name : 'Admin';
             const adminInitial = adminName.charAt(0).toUpperCase();
@@ -252,10 +291,15 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
             document.getElementById('userRole').textContent = 'Admin';
             document.getElementById('userAvatar').textContent = adminInitial;
             document.getElementById('greetName').textContent = adminFirst;
+            if (mobileAvatar) mobileAvatar.textContent = adminInitial;
+            if (mobileName) mobileName.textContent = adminName;
+            if (mobileRole) mobileRole.textContent = 'Admin';
             document.querySelectorAll('.admin-only-view').forEach(el => el.style.display='');
             document.querySelectorAll('.staff-only-view').forEach(el => el.style.display='none');
+            document.querySelectorAll('.mobile-more-drawer .staff-hidden').forEach(el => { el.style.display = ''; });
         }
     }
+    window.setRole = setRole;
 
     /* ============================================================
        LIVE CLOCK + DATE
@@ -305,12 +349,17 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
        NEW BILL — line item helpers
     ============================================================ */
     let SHORTCUT_ITEMS = {};
+    function initShortcutItemsFromCache() {
+        const stored = localStorage.getItem('fp_shortcut_items');
+        if (stored) {
+            try { SHORTCUT_ITEMS = JSON.parse(stored); } catch(e) { SHORTCUT_ITEMS = {}; }
+        } else {
+            SHORTCUT_ITEMS = {};
+        }
+    }
+    initShortcutItemsFromCache();
+
     async function loadShortcutItems() {
-        // On the very first call (immediately below, at script startup) apiGet
-        // isn't usable yet — API_BASE hasn't been declared — so this rejects
-        // and falls straight through to the localStorage branch. The real
-        // server fetch happens on the later call from loadAppData(), once login
-        // has completed.
         let remote = null;
         let fetchSucceeded = false;
         try {
@@ -326,12 +375,7 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
             return;
         }
 
-        const stored = localStorage.getItem('fp_shortcut_items');
-        if (stored) {
-            try { SHORTCUT_ITEMS = JSON.parse(stored); } catch(e) { SHORTCUT_ITEMS = {}; }
-        } else {
-            SHORTCUT_ITEMS = {};
-        }
+        initShortcutItemsFromCache();
 
         // Server had nothing yet but this browser already has presets saved
         // locally — push them up once so other devices/browsers see them too.
@@ -339,7 +383,6 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
             syncWrite('PUT', '/settings/shortcut_items', { value: SHORTCUT_ITEMS });
         }
     }
-    loadShortcutItems();
 
     const COUNTER_KEYWORDS = ['lamination','cutting','flex printing','flex','foam board','shape cutting','vinyl','standee','banner'];
     const NORMAL_KEYWORDS  = ['xerox','photocopy','print','scan','binding','visiting card','letterhead'];
@@ -1204,19 +1247,6 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
         return items;
     }
 
-    /** Reads line items from the DOM and calculates sheet count */
-    function calculateSheetCountFromDOM() {
-        var items = [];
-        document.querySelectorAll('#lineItemsContainer .li-row').forEach(function(row) {
-            var name = (row.querySelector('.li-name')?.value || '').trim();
-            var qty = parseFloat(row.querySelector('.li-qty')?.value) || 0;
-            if (name && qty > 0) {
-                items.push({ name: name, qty: qty });
-            }
-        });
-        return calculateBillSheetCount(items);
-    }
-
     /* ============================================================
        GENERATE BILL button
     ============================================================ */
@@ -1368,12 +1398,8 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
 
 
     /* ============================================================
-       BILLS PAGE — search + filter + Export CSV/PDF
+       BILLS PAGE — Export CSV/PDF (search + filter wired once below)
     ============================================================ */
-    // Wired to the unified filterBills function
-    document.getElementById('bill-search-input')?.addEventListener('input', () => { if (typeof filterBills === 'function') filterBills(); });
-    document.getElementById('bill-status-select')?.addEventListener('change', () => { if (typeof filterBills === 'function') filterBills(); });
-
     // Export CSV for Bills
     const billBtns = document.querySelectorAll('#page-bills .page-header .btn');
     billBtns.forEach(btn => {
@@ -1407,17 +1433,9 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
     }
 
     /* ============================================================
-       CUSTOMERS — search + New Customer + View Profile
+       CUSTOMERS — New Customer + View Profile
     ============================================================ */
-    const custSearch = document.querySelector('#page-customers .input[placeholder*="Search by name"]');
-    if (custSearch) {
-        custSearch.addEventListener('input', () => {
-            const q = custSearch.value.toLowerCase();
-            document.querySelectorAll('#page-customers .customer-card').forEach(card => {
-                card.style.display = card.textContent.toLowerCase().includes(q) ? '' : 'none';
-            });
-        });
-    }
+    // Customer search is wired once via attachDebouncedSearch below.
 
     // New Customer button
     const newCustBtn = document.querySelector('#page-customers .btn.btn-primary');
@@ -1457,12 +1475,6 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
 
     // Customer bill history data
     const CUSTOMER_BILLS = {};
-
-    function statusBadgeClass(s) {
-        if (s==='Paid') return 'badge-paid';
-        if (s==='Partial') return 'badge-partial';
-        return 'badge-outstanding';
-    }
 
     // View Profile buttons — handled by openCustomerProfile() below
 
@@ -1843,7 +1855,7 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
         rptStaffSel.addEventListener('change', function() { generateReport(); });
     }
 
-    window.exportRptPDF = function(type) {
+    window.exportRptPDF = async function(type) {
         var panelId = {counter:'rpt-panel-counter', normal:'rpt-panel-normal', gst:'rpt-panel-gst', stock:'rpt-panel-stock', expenses:'rpt-panel-expenses', bills:'bills-table'}[type];
         var el = document.getElementById(panelId === 'bills-table' ? 'bills-table' : panelId);
         var table = el;
@@ -1871,6 +1883,7 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
             if (row.length) rows.push(row);
         });
         try {
+            if (window.SFVendorLoader) await window.SFVendorLoader.ensurePdfLibs();
             var jsPDF = window.jspdf.jsPDF;
             var doc = new jsPDF({ orientation: headers.length > 6 ? 'landscape' : 'portrait' });
             
@@ -2188,14 +2201,6 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
 
     function getStoreGstInfo() {
         return window.SFBilling.getStoreGstInfo(STORE_SETTINGS);
-    }
-
-    async function apiPut(path, payload) {
-        return fetchJson(`${API_BASE}${path}`, {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
-        });
     }
 
     async function fetchJson(url, options = {}) {
@@ -2633,22 +2638,23 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
         window.SFBilling.printBill(resolveBillForPrint(bill), STORE_SETTINGS, LOGO_BASE64);
     };
 
-    window.downloadBillPDF = function(invId) {
+    window.downloadBillPDF = async function(invId) {
         const bill = BILLS.find(b => b.inv === invId) || (currentCustomerData && currentCustomerData.bills.find(b => b.inv === invId));
         if (!bill) {
             toast('Bill not found', 'alert-circle');
             return;
         }
         if (bill.type === 'GST') {
-            window.downloadGstInvoicePDF(invId);
+            await window.downloadGstInvoicePDF(invId);
             return;
         }
         try {
+            if (window.SFVendorLoader) await window.SFVendorLoader.ensurePdfLibs();
             window.SFBilling.downloadBillPDF(resolveBillForPrint(bill), STORE_SETTINGS, LOGO_BASE64);
             toast(`Invoice ${bill.inv} PDF downloaded`, 'check-circle');
         } catch (e) {
             console.error('Invoice PDF download failed', e);
-            toast('Failed to download PDF', 'alert-circle');
+            toast(e && e.message ? e.message : 'Failed to download PDF', 'alert-circle');
         }
     };
 
@@ -3028,13 +3034,6 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
         if (typeof renderDashboardRecentBills === 'function') renderDashboardRecentBills(); if (typeof updateDashboardStats === 'function') updateDashboardStats();
     }
 
-    function showCustomerProfileByName(name) {
-        if (!name) return;
-        const cards = Array.from(document.querySelectorAll('#customer-grid .customer-card'));
-        const card = cards.find(c => (c.dataset.cname || '').toLowerCase() === (name || '').toLowerCase());
-        if (card) openCustomerProfile(card);
-    }
-
     function buildCustomerCard(customer) {
         const custPhone = (customer.phone || '').replace(/\s/g,'');
         const bills = BILLS.filter(b => {
@@ -3245,10 +3244,7 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
             return;
         }
         STAFF.forEach(user => grid.appendChild(buildStaffCard(user)));
-        // Safety-net re-pass: the edit/delete buttons are icon-only "ghost" buttons
-        // with no visible chrome of their own, so if the per-card lucide conversion
-        // above ever misses one, it reads as the whole button having vanished.
-        try { if (typeof lucide !== 'undefined') lucide.createIcons(); } catch (e) { console.error('lucide.createIcons global re-pass failed', e); }
+        try { if (typeof lucide !== 'undefined') lucide.createIcons({ nodes: [grid] }); } catch (e) { console.error('lucide.createIcons scoped pass failed', e); }
     }
 
     function updateReportStaffOptions() {
@@ -3437,7 +3433,10 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
             }
 
             recalcSummary();
-            lucide.createIcons();
+            if (typeof lucide !== 'undefined') {
+                const newBillPage = document.getElementById('page-new-bill');
+                if (newBillPage) lucide.createIcons({ nodes: [newBillPage] });
+            }
             toast('Editing ' + invId + ' — make changes and click Save Changes', 'pencil');
         }, 80);
     };
@@ -3629,6 +3628,25 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
         if (typeof updatePOSDatalist === 'function') updatePOSDatalist();
         if (typeof updateCustomerSuggestions === 'function') updateCustomerSuggestions();
         renderActivityLog();
+        seedInitialSyncHashes();
+    }
+
+    function computeSyncSnapshotHash(customers, staff, expenses, inventory, activity, storeSettings, payments) {
+        return JSON.stringify({
+            customers: (customers || []).map(c => ({ id: c._id || c.id, updated: c.updatedAt || '' })),
+            staff: (staff || []).map(s => ({ id: s._id || s.id, updated: s.updatedAt || '' })),
+            expenses: (expenses || []).map(e => ({ id: e._id || e.id, updated: e.updatedAt || '' })),
+            inventory: (inventory || []).map(i => ({ id: i._id || i.id, qty: i.qty, updated: i.updatedAt || '' })),
+            activity: (activity || []).map(a => ({ id: a._id || a.id, updated: a.updatedAt || a.createdAt || '' })),
+            settings: storeSettings ? (storeSettings.updatedAt || JSON.stringify(storeSettings)) : '',
+            payments: (payments || []).map(p => ({ id: p._id || p.id, updated: p.updatedAt || '' }))
+        });
+    }
+
+    function seedInitialSyncHashes() {
+        const allPayments = Object.values(window.CUSTOMER_PAYMENTS || {}).flat();
+        lastSyncHash = computeSyncSnapshotHash(CUSTOMERS, STAFF, EXPENSE_ENTRIES, INVENTORY_ITEMS, ACTIVITY_LOG, STORE_SETTINGS, allPayments);
+        lastBillsHash = JSON.stringify(BILLS.map(b => ({ inv: b.inv, updated: b.updatedAt || b.lastUpdatedAt || '' })));
     }
 
     async function initializeApp() {
@@ -3766,15 +3784,7 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
                         }
                         if (billsRes.nextSince) billsCursor = billsRes.nextSince;
                     }
-                    const currentHash = JSON.stringify({
-                        customers: (customers || []).map(c => ({ id: c._id || c.id, updated: c.updatedAt || '' })),
-                        staff: (staff || []).map(s => ({ id: s._id || s.id, updated: s.updatedAt || '' })),
-                        expenses: (expenses || []).map(e => ({ id: e._id || e.id, updated: e.updatedAt || '' })),
-                        inventory: (inventory || []).map(i => ({ id: i._id || i.id, qty: i.qty, updated: i.updatedAt || '' })),
-                        activity: (activity || []).map(a => ({ id: a._id || a.id, updated: a.updatedAt || a.createdAt || '' })),
-                        settings: storeSettings ? (storeSettings.updatedAt || JSON.stringify(storeSettings)) : '',
-                        payments: (payments || []).map(p => ({ id: p._id || p.id, updated: p.updatedAt || '' }))
-                    });
+                    const currentHash = computeSyncSnapshotHash(customers, staff, expenses, inventory, activity, storeSettings, payments);
 
                     if (lastSyncHash !== currentHash) {
                         console.log('Change detected in auto-sync. Redrawing active views...');
@@ -3810,8 +3820,15 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
             if (!document.hidden) runCycle();
         });
 
-        // Delay initial auto-sync cycle by 1 second to allow app initialization
-        scheduleNext(1000);
+        // Delay initial poll to the regular 20s cadence (initial data was just loaded
+        // by loadAppData()). If offline writes remain in the outbox from a previous
+        // session, flush them immediately without re-downloading all collections.
+        if (CURRENT_USER && loadOutbox().length > 0) {
+            flushOutbox().then(didSync => {
+                if (didSync) runCycle();
+            }).catch(() => {});
+        }
+        scheduleNext(CURRENT_USER ? 20000 : 10000);
     }
 
     initializeApp();
@@ -4023,7 +4040,7 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
         const brandName = document.querySelector('.brand-name');
         if (brandName) brandName.textContent = STORE_SETTINGS.name;
 
-        // Reflect user info in sidebar
+        // Reflect user info in sidebar and mobile nav
         const isAdmin = document.body.classList.contains('role-admin');
         if (isAdmin) {
             const userNameEl = document.getElementById('userName');
@@ -4032,6 +4049,10 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
             if (userNameEl) userNameEl.textContent = STORE_SETTINGS.owner;
             if (userAvatarEl) userAvatarEl.textContent = STORE_SETTINGS.owner.charAt(0).toUpperCase();
             if (greetNameEl) greetNameEl.textContent = STORE_SETTINGS.owner.split(' ')[0];
+            const mobileAvatar = document.getElementById('mobileUserAvatar');
+            const mobileName = document.getElementById('mobileUserName');
+            if (mobileAvatar) mobileAvatar.textContent = STORE_SETTINGS.owner.charAt(0).toUpperCase();
+            if (mobileName) mobileName.textContent = STORE_SETTINGS.owner;
         }
 
         // Update active GST input value in POS Billing page
@@ -4053,10 +4074,6 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
         localStorage.setItem('fp_store_settings', JSON.stringify(STORE_SETTINGS));
         syncWrite('PUT', '/settings/store_settings', { value: STORE_SETTINGS });
         toast('Invoice settings saved', 'check-circle');
-    };
-
-    window.savePaperRates = function() {
-        toast('Paper rates saved successfully', 'check-circle');
     };
 
     window.handleLogoUpload = function(input) {
@@ -4094,83 +4111,6 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
         if (status === 'paid') return `<span class="badge badge-paid">Paid</span>`;
         if (status === 'partial') return `<span class="badge badge-partial">Partial</span>`;
         return `<span class="badge badge-outstanding">Outstanding</span>`;
-    }
-
-    function openBillModal(row) {
-        const inv = row.dataset.inv;
-        const customer = row.dataset.customer;
-        const date = row.dataset.date;
-        const type = row.dataset.type;
-        const by = row.dataset.by;
-        const total = parseFloat(row.dataset.total);
-        const paid = parseFloat(row.dataset.paid);
-        const outstanding = total - paid;
-        const status = row.dataset.status;
-        const items = row.dataset.items || '';
-
-        let parsedItems = [];
-        try { parsedItems = JSON.parse(items); } catch(e) { parsedItems = []; }
-        const itemsHtml = parsedItems.length ? parsedItems.map(item => {
-            const name = item.name || '';
-            const detail = `${item.qty || 0} ${item.unit || ''} × ₹${(item.price || 0).toLocaleString('en-IN')} = ₹${(item.amount || 0).toLocaleString('en-IN')}`;
-            return `<div class="flex justify-between items-center py-2" style="border-bottom:1px solid var(--border)">
-                <span class="text-sm font-semibold">${name}</span>
-                <span class="text-sm tabular" style="color:var(--text-muted)">${detail}</span>
-            </div>`;
-        }).join('') : '<div class="text-sm" style="color:var(--text-muted);padding:8px 0">No line items</div>';
-
-        const payActions = status !== 'paid' ? `
-            <div style="background:var(--primary-soft);border-radius:12px;padding:16px;margin-top:4px">
-                <div class="text-xs font-bold uppercase tracking-widest mb-2" style="color:var(--primary-text)">Record Payment</div>
-                <div class="flex gap-2">
-                    <input class="input text-right tabular flex-1" id="bill-pay-amount" type="number" min="0" step="0.01" max="${outstanding}" placeholder="Amount" value="${outstanding}" />
-                    <select class="select" style="width:120px" id="bill-pay-mode">
-                        <option>Cash</option><option>UPI</option><option>Card</option><option>Bank Transfer</option>
-                    </select>
-                    <button class="btn btn-primary" onclick="recordBillPayment('${inv}', ${total}, ${paid})">
-                        <i data-lucide="check" class="w-4 h-4"></i> Record
-                    </button>
-                </div>
-            </div>` : '';
-
-        openModal(`
-            <div class="flex items-center justify-between mb-1">
-                <div class="font-mono font-bold text-lg" style="color:var(--primary)">${inv}</div>
-                ${getBadgeHtml(status)}
-            </div>
-            <div class="font-serif text-2xl font-bold mb-4">${customer}</div>
-            <div class="grid grid-cols-3 gap-3 mb-4">
-                <div style="background:var(--surface-tint);border-radius:10px;padding:12px">
-                    <div class="text-[10px] font-bold uppercase tracking-widest mb-1" style="color:var(--text-muted)">Total</div>
-                    <div class="font-serif font-bold text-lg">₹ ${total.toLocaleString('en-IN')}</div>
-                </div>
-                <div style="background:var(--emerald-soft);border-radius:10px;padding:12px">
-                    <div class="text-[10px] font-bold uppercase tracking-widest mb-1" style="color:var(--emerald-text)">Paid</div>
-                    <div class="font-serif font-bold text-lg" style="color:var(--emerald-text)">₹ ${paid.toLocaleString('en-IN')}</div>
-                </div>
-                <div style="background:${outstanding > 0 ? 'var(--rose-soft)' : 'var(--emerald-soft)'};border-radius:10px;padding:12px">
-                    <div class="text-[10px] font-bold uppercase tracking-widest mb-1" style="color:${outstanding > 0 ? 'var(--rose-text)' : 'var(--emerald-text)'}">Outstanding</div>
-                    <div class="font-serif font-bold text-lg" style="color:${outstanding > 0 ? 'var(--rose-text)' : 'var(--emerald-text)'}">₹ ${outstanding.toLocaleString('en-IN')}</div>
-                </div>
-            </div>
-            <div class="text-xs grid grid-cols-3 gap-2 mb-4" style="color:var(--text-muted)">
-                <span><i data-lucide="calendar" class="w-3 h-3 inline"></i> ${date}</span>
-                <span><i data-lucide="tag" class="w-3 h-3 inline"></i> ${type}</span>
-                <span><i data-lucide="user" class="w-3 h-3 inline"></i> ${by}</span>
-            </div>
-            <div class="mb-4">
-                <div class="text-xs font-bold uppercase tracking-widest mb-2" style="color:var(--text-muted)">Line Items</div>
-                ${itemsHtml}
-            </div>
-            ${payActions}
-            <div class="flex gap-2 mt-4">
-                <button class="btn btn-accent flex-1" onclick="closeModal();window.openEditBill('${inv}')"><i data-lucide="pencil" class="w-4 h-4"></i> Edit</button>
-                <button class="btn btn-secondary flex-1" onclick="window.downloadBillPDF('${inv}');closeModal()"><i data-lucide="download" class="w-4 h-4"></i> PDF</button>
-                <button class="btn btn-secondary flex-1" onclick="window.printBillByInvoice('${inv}');closeModal()"><i data-lucide="printer" class="w-4 h-4"></i> Print</button>
-                <button class="btn btn-secondary flex-1" onclick="window.shareBill('${inv}');closeModal()"><i data-lucide="share-2" class="w-4 h-4"></i> Share</button>
-                ${status !== 'paid' ? `<button class="btn flex-1" style="background:var(--emerald);color:white" onclick="markBillPaid('${inv}', ${total})"><i data-lucide="check-circle" class="w-4 h-4"></i> Mark Paid</button>` : ''}
-            </div>
-        `);
     }
 
     window.recordBillPayment = function(inv, total, currentPaid) {
@@ -4281,7 +4221,7 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
         });
     };
 
-    billsSearchInput?.addEventListener('input', window.filterBills);
+    attachDebouncedSearch(billsSearchInput, window.filterBills);
     billsStatusSelect?.addEventListener('change', window.filterBills);
     
     billDateMode?.addEventListener('change', () => {
@@ -4657,8 +4597,8 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
 
     // Customer search
     const customerSearch = document.getElementById('customer-search-input');
-    customerSearch?.addEventListener('input', () => {
-        const q = customerSearch.value.toLowerCase();
+    attachDebouncedSearch(customerSearch, () => {
+        const q = (customerSearch?.value || '').toLowerCase();
         document.querySelectorAll('#customer-grid .customer-card').forEach(card => {
             card.style.display = !q || card.textContent.toLowerCase().includes(q) ? '' : 'none';
         });
@@ -4977,7 +4917,7 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
         };
     };
 
-    window.downloadCustomerHistoryPDF = function() {
+    window.downloadCustomerHistoryPDF = async function() {
         if (!currentCustomerData || !window.SFStatementPDF) return;
         const name = currentCustomerData.name;
         const phone = currentCustomerData.phone || '';
@@ -5058,11 +4998,12 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
             undatedPayments: []
         };
         try {
+            if (window.SFVendorLoader) await window.SFVendorLoader.ensurePdfLibs();
             const fn = window.SFStatementPDF.downloadStatementPDF(stmt, STORE_SETTINGS, LOGO_BASE64);
             toast('Downloaded ' + fn, 'check-circle');
         } catch (e) {
             console.error(e);
-            toast('Failed to generate PDF', 'alert-circle');
+            toast(e && e.message ? e.message : 'Failed to generate PDF', 'alert-circle');
         }
     };
 
@@ -5379,28 +5320,6 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
         if (btn) btn.classList.add('active');
     }
 
-    // Sync mobile nav active state when goto() is called
-    var _origGoto = window.goto || function(){};
-    window.goto = function(pageId) {
-        _origGoto(pageId);
-        // Default the Bill Date field to today when landing on the Billing page,
-        // since resetNewBillForm() only runs after certain form actions, not on nav.
-        if (pageId === 'new-bill') {
-            var billDateEl = document.getElementById('billDate');
-            if (billDateEl && !billDateEl.value) billDateEl.value = localDateStr(new Date());
-        }
-        // Sync desktop nav active (already done in original goto)
-        // Sync mobile nav
-        var mobileBtn = document.querySelector('.mobile-nav-item[data-page="' + pageId + '"]');
-        document.querySelectorAll('.mobile-nav-item').forEach(function(b) { b.classList.remove('active'); });
-        if (mobileBtn) mobileBtn.classList.add('active');
-        else {
-            // "More" items — highlight the More button
-            var moreBtn = document.querySelector('.mobile-nav-item:last-child');
-            if (moreBtn) moreBtn.classList.add('active');
-        }
-    };
-
     function openMobileDrawer() {
         document.getElementById('mobileMoreDrawer').classList.add('open');
         document.getElementById('mobileDrawerOverlay').classList.add('open');
@@ -5409,41 +5328,6 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
         document.getElementById('mobileMoreDrawer').classList.remove('open');
         document.getElementById('mobileDrawerOverlay').classList.remove('open');
     }
-
-    // Sync mobile user info when role changes
-    var _origSetRole = window.setRole || function(){};
-    window.setRole = function(role, evt, staffData) {
-        _origSetRole(role, evt, staffData);
-        var mobileAvatar = document.getElementById('mobileUserAvatar');
-        var mobileName = document.getElementById('mobileUserName');
-        var mobileRole = document.getElementById('mobileUserRole');
-        if (role === 'staff') {
-            var sName = (staffData && staffData.name) ? staffData.name : (document.getElementById('userName')?.textContent || 'Staff');
-            if (mobileAvatar) mobileAvatar.textContent = sName.charAt(0).toUpperCase();
-            if (mobileName) mobileName.textContent = sName;
-            if (mobileRole) mobileRole.textContent = 'Staff';
-            document.querySelectorAll('.mobile-more-drawer .staff-hidden').forEach(function(el) { el.style.display = 'none'; });
-        } else {
-            var aName = (staffData && staffData.name) ? staffData.name : (document.getElementById('userName')?.textContent || 'Admin');
-            if (mobileAvatar) mobileAvatar.textContent = aName.charAt(0).toUpperCase();
-            if (mobileName) mobileName.textContent = aName;
-            if (mobileRole) mobileRole.textContent = 'Admin';
-            document.querySelectorAll('.mobile-more-drawer .staff-hidden').forEach(function(el) { el.style.display = ''; });
-        }
-    };
-
-    // Sync mobile name when settings are saved
-    var _origSaveStore = window.saveStoreSettings || function(){};
-    window.saveStoreSettings = async function() {
-        await _origSaveStore();
-        var owner = document.getElementById('store-owner') ? document.getElementById('store-owner').value.trim() : '';
-        if (owner) {
-            var mobileAvatar = document.getElementById('mobileUserAvatar');
-            var mobileName = document.getElementById('mobileUserName');
-            if (mobileAvatar) mobileAvatar.textContent = owner.charAt(0).toUpperCase();
-            if (mobileName) mobileName.textContent = owner;
-        }
-    };
 
     lucide.createIcons({ nodes: [document.querySelector('.mobile-nav'), document.getElementById('mobileMoreDrawer')] });
 
@@ -5671,11 +5555,6 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
         if (stored) {
             try { DROPDOWN_SETTINGS = JSON.parse(stored); } catch(e) {}
         }
-    }
-
-    window.syncDropdownSettings = function() {
-        localStorage.setItem('fp_dropdown_settings', JSON.stringify(DROPDOWN_SETTINGS));
-        syncWrite('PUT', '/settings/dropdown_settings', { value: DROPDOWN_SETTINGS });
     }
 
     window.deductInventoryFromBill = function(billItems) {
@@ -5965,15 +5844,6 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
         window._niAutoData = { name: name, category: category, type: type, unit: unit };
     };
 
-    window.applyInventorySuggestion = function(key) {
-        var item = SHORTCUT_ITEMS[key];
-        if (!item) return;
-        var nameEl = document.getElementById('ni-name');
-        if (nameEl) nameEl.value = item.desc;
-        var costEl = document.getElementById('ni-cost');
-        if (costEl && item.price) costEl.value = item.price;
-    };
-
     window.openEditInventoryItemModal = function(id) {
         const item = INVENTORY_ITEMS.find(x => String(x.id || x._id) === String(id));
         if (!item) return;
@@ -6253,36 +6123,79 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
 
     window.updateDashboardStats = function() {
         var today = localDateStr(new Date());
-        var todayBills = BILLS.filter(function(b) { return (b.date || '').split('T')[0] === today; });
-        var todayExpenses = (typeof EXPENSE_ENTRIES !== 'undefined' ? EXPENSE_ENTRIES : []).filter(function(e) { return e.date === today; });
-
-        // Today stats
-        var todaySalesAmt = todayBills.reduce((sum, b) => sum + (parseFloat(b.paid) || 0), 0);
-        var todayBilledAmt = todayBills.reduce((sum, b) => sum + (parseFloat(b.total) || 0), 0);
-        var todayBillsCount = todayBills.length;
-        var todayExpensesAmt = todayExpenses.reduce((sum, e) => sum + (parseFloat(e.amount) || 0), 0);
-
-        // Total stats
-        var totalSalesAmt = BILLS.reduce((sum, b) => sum + (parseFloat(b.paid) || 0), 0);
-        var totalBilledAmt = BILLS.reduce((sum, b) => sum + (parseFloat(b.total) || 0), 0);
+        var todaySalesAmt = 0;
+        var todayBilledAmt = 0;
+        var todayBillsCount = 0;
+        var todayCollectionsCount = 0;
+        var totalSalesAmt = 0;
+        var totalBilledAmt = 0;
         var totalBillsCount = BILLS.length;
-        var totalExpensesAmt = (typeof EXPENSE_ENTRIES !== 'undefined' ? EXPENSE_ENTRIES : []).reduce((sum, e) => sum + (parseFloat(e.amount) || 0), 0);
-        var totalOutstandingAmt = BILLS.reduce((sum, b) => sum + Math.max(0, (parseFloat(b.total) || 0) - (parseFloat(b.paid) || 0)), 0);
-        var pendingOutstandingCount = BILLS.filter(b => ((parseFloat(b.total) || 0) - (parseFloat(b.paid) || 0)) > 0).length;
+        var totalOutstandingAmt = 0;
+        var pendingOutstandingCount = 0;
+        var totalSheetsCount = 0;
 
-        // Dynamic metrics
-        var activeCustomersCount = CUSTOMERS.filter(c => c.archived !== true).length;
-        var inventoryValueAmt = (typeof INVENTORY_ITEMS !== 'undefined' ? INVENTORY_ITEMS : []).reduce((sum, item) => sum + ((parseFloat(item.price) || 0) * (parseFloat(item.qty) || 0)), 0);
+        var isStaff = Boolean(CURRENT_USER && CURRENT_USER.role === 'staff');
+        var myName = isStaff ? CURRENT_USER.name : '';
+        var myTodayBillsCount = 0;
+        var myTodayPaid = 0;
+        var myTodayPaidCount = 0;
+
+        for (var i = 0; i < totalBillsCount; i++) {
+            var b = BILLS[i];
+            var paid = parseFloat(b.paid) || 0;
+            var total = parseFloat(b.total) || 0;
+            var due = total - paid;
+            totalSalesAmt += paid;
+            totalBilledAmt += total;
+            if (due > 0) {
+                totalOutstandingAmt += due;
+                pendingOutstandingCount++;
+            }
+            totalSheetsCount += (parseFloat(b.calculated_sheet_count || b.calculatedSheetCount) || 0);
+
+            if ((b.date || '').split('T')[0] === today) {
+                todaySalesAmt += paid;
+                todayBilledAmt += total;
+                todayBillsCount++;
+                if (paid > 0) todayCollectionsCount++;
+                if (isStaff && (b.createdBy || '') === myName) {
+                    myTodayBillsCount++;
+                    myTodayPaid += (Number(b.paid) || 0);
+                    var st = (b.status || '').toLowerCase();
+                    if (st.includes('paid') && !st.includes('partial')) myTodayPaidCount++;
+                }
+            }
+        }
+
+        var expensesList = typeof EXPENSE_ENTRIES !== 'undefined' ? EXPENSE_ENTRIES : [];
+        var totalExpensesAmt = 0;
+        for (var j = 0; j < expensesList.length; j++) {
+            totalExpensesAmt += (parseFloat(expensesList[j].amount) || 0);
+        }
+
+        var activeCustomersCount = 0;
+        for (var k = 0; k < CUSTOMERS.length; k++) {
+            if (CUSTOMERS[k].archived !== true) activeCustomersCount++;
+        }
+
+        var invList = typeof INVENTORY_ITEMS !== 'undefined' ? INVENTORY_ITEMS : [];
+        var inventoryValueAmt = 0;
+        var lowStockCount = 0;
+        for (var m = 0; m < invList.length; m++) {
+            var invItem = invList[m];
+            var invQty = parseFloat(invItem.qty) || 0;
+            inventoryValueAmt += ((parseFloat(invItem.price) || 0) * invQty);
+            if (invQty < 5) lowStockCount++;
+        }
+
         var profitAmt = totalSalesAmt - totalExpensesAmt;
-        var totalSheetsCount = BILLS.reduce((sum, b) => sum + (parseFloat(b.calculated_sheet_count || b.calculatedSheetCount) || 0), 0);
-        var lowStockCount = (typeof INVENTORY_ITEMS !== 'undefined' ? INVENTORY_ITEMS : []).filter(item => (parseFloat(item.qty) || 0) < 5).length;
 
         var fmt = function(v) { return '₹ ' + Math.round(v).toLocaleString('en-IN'); };
         var el = function(id) { return document.getElementById(id); };
 
         // Today cards (4-card dashboard: Today Sales, Today Bills count, Outstanding, Low Stock)
         if (el('dash-revenue')) el('dash-revenue').textContent = fmt(todaySalesAmt);
-        if (el('dash-revenue-sub')) el('dash-revenue-sub').textContent = todayBills.filter(b => parseFloat(b.paid) > 0).length + ' collections today';
+        if (el('dash-revenue-sub')) el('dash-revenue-sub').textContent = todayCollectionsCount + ' collections today';
         // Today's Bills shows COUNT not amount
         if (el('dash-billed')) el('dash-billed').textContent = todayBillsCount;
         if (el('dash-billed-sub')) el('dash-billed-sub').textContent = todayBillsCount + ' bills issued';
@@ -6292,7 +6205,7 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
         if (el('dash-total-bills')) el('dash-total-bills').textContent = totalBillsCount;
         if (el('dash-outstanding')) el('dash-outstanding').textContent = fmt(totalOutstandingAmt);
         if (el('dash-outstanding-sub')) el('dash-outstanding-sub').textContent = pendingOutstandingCount + ' bills pending';
-        
+
         if (el('dash-customers-count')) el('dash-customers-count').textContent = activeCustomersCount;
         if (el('dash-inventory-value')) el('dash-inventory-value').textContent = fmt(inventoryValueAmt);
         if (el('dash-profit')) {
@@ -6311,15 +6224,11 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
         }
 
         // Staff dashboard
-        if (CURRENT_USER && CURRENT_USER.role === 'staff') {
-            var myName = CURRENT_USER.name;
-            var myBills = todayBills.filter(function(b) { return (b.createdBy || '') === myName; });
-            var myPaid = myBills.reduce(function(s, b) { return s + (Number(b.paid) || 0); }, 0);
-            var myPaidCount = myBills.filter(function(b) { return (b.status || '').toLowerCase().includes('paid') && !(b.status || '').toLowerCase().includes('partial'); }).length;
-            var myPending = myBills.length - myPaidCount;
-            if (el('dash-staff-bills')) el('dash-staff-bills').textContent = myBills.length;
-            if (el('dash-staff-bills-sub')) el('dash-staff-bills-sub').textContent = myPaidCount + ' paid · ' + myPending + ' outstanding';
-            if (el('dash-staff-revenue')) el('dash-staff-revenue').innerHTML = '₹ ' + Math.round(myPaid).toLocaleString('en-IN') + '<span class="text-base font-normal" style="color: var(--text-muted)">.00</span>';
+        if (isStaff) {
+            var myPending = myTodayBillsCount - myTodayPaidCount;
+            if (el('dash-staff-bills')) el('dash-staff-bills').textContent = myTodayBillsCount;
+            if (el('dash-staff-bills-sub')) el('dash-staff-bills-sub').textContent = myTodayPaidCount + ' paid · ' + myPending + ' outstanding';
+            if (el('dash-staff-revenue')) el('dash-staff-revenue').innerHTML = '₹ ' + Math.round(myTodayPaid).toLocaleString('en-IN') + '<span class="text-base font-normal" style="color: var(--text-muted)">.00</span>';
         }
     };
 
@@ -7518,18 +7427,19 @@ const LOGO_BASE64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAADDCAYAA
     /* ============================================================
        1:1 PDF DOWNLOAD METHOD (jsPDF) FOR SMART FRIENDS GST BILL
        ============================================================ */
-    window.downloadGstInvoicePDF = function(invId) {
+    window.downloadGstInvoicePDF = async function(invId) {
         const bill = BILLS.find(b => b.inv === invId);
         if (!bill) {
             toast('Bill not found', 'alert-circle');
             return;
         }
         try {
+            if (window.SFVendorLoader) await window.SFVendorLoader.ensurePdfLibs();
             window.SFBilling.downloadGstInvoicePDF(bill, STORE_SETTINGS, LOGO_BASE64);
             toast(`GST Invoice ${bill.inv} PDF downloaded`, 'check-circle');
         } catch (e) {
             console.error('GST PDF download failed', e);
-            toast('Failed to download PDF', 'alert-circle');
+            toast(e && e.message ? e.message : 'Failed to download PDF', 'alert-circle');
         }
     }
 
