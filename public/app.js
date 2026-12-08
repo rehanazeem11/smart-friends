@@ -2500,7 +2500,7 @@
             // Bills is usually the largest payload, so it gets a longer timeout
             // than the other endpoints — otherwise it's the endpoint most
             // likely to trip the abort and disappear from the app.
-            apiGet('/bills?withCursor=1', { timeoutMs: 45000 }).catch(e => { console.warn('Failed to load bills', e); return undefined; }),
+            apiGet('/bills?withCursor=1&includeSyncState=1' + (webMode ? '&webMode=1' : ''), { timeoutMs: 45000 }).catch(e => { console.warn('Failed to load bills', e); return undefined; }),
             apiGet('/customers', loadTimeout).catch(e => { console.warn('Failed to load customers', e); return undefined; }),
             webMode ? Promise.resolve(undefined) : apiGet('/staff', loadTimeout).catch(e => { console.warn('Failed to load staff', e); return undefined; }),
             webMode ? Promise.resolve(undefined) : apiGet('/expenses', loadTimeout).catch(e => { console.warn('Failed to load expenses', e); return undefined; }),
@@ -2510,7 +2510,12 @@
             apiGet('/payments', loadTimeout).catch(e => { console.warn('Failed to load payments', e); return undefined; })
         ]);
         const bills = billsFrom(billsRes);
-        if (bills && !Array.isArray(billsRes)) billsCursor = billsRes.nextSince || null;
+        if (bills && !Array.isArray(billsRes)) {
+            billsCursor = billsRes.nextSince || null;
+            if (billsRes.syncState && typeof billsRes.syncState === 'object') {
+                lastServerStateHashes = billsRes.syncState;
+            }
+        }
 
         let anySucceeded = false;
 
@@ -3960,9 +3965,11 @@
 
     let lastSyncHash = '';
     let lastBillsHash = '';
+    let lastServerStateHashes = null;
+    let syncCycleCounter = 0;
     let isAutoSyncing = false;
     function startAutoSync() {
-        // Tracked so visibilitychange can trigger an immediate cycle without
+        // Tracked so visibilitychange / online events can trigger an immediate cycle without
         // leaving the previously-scheduled one to also fire later and spawn a
         // second, parallel polling chain.
         let pendingTimer = null;
@@ -3971,7 +3978,55 @@
             pendingTimer = setTimeout(runCycle, delay);
         };
 
-        const runCycle = async () => {
+        const runFullReconciliation = async (webMode, isAdmin, syncTimeout, billsTimeout) => {
+            const billsPath = billsCursor ? '/bills?since=' + encodeURIComponent(billsCursor) : '/bills?withCursor=1';
+            const knownBillIds = new Set(BILLS.filter(b => b._id).map(b => String(b._id)));
+            const [billsRes, customers, staff, expenses, inventory, activity, storeSettings, payments, pricing] = await Promise.all([
+                apiGet(billsPath, billsTimeout).catch(() => null),
+                apiGet('/customers', syncTimeout).catch(() => null),
+                (webMode || !isAdmin) ? Promise.resolve(null) : apiGet('/staff', syncTimeout).catch(() => null),
+                webMode ? Promise.resolve(null) : apiGet('/expenses', syncTimeout).catch(() => null),
+                webMode ? Promise.resolve(null) : apiGet('/inventory', syncTimeout).catch(() => null),
+                webMode ? Promise.resolve(null) : apiGet('/activity', syncTimeout).catch(() => null),
+                apiGet('/settings/store_settings', syncTimeout).catch(() => null),
+                apiGet('/payments', syncTimeout).catch(() => null),
+                apiGet('/settings/pricing_db', syncTimeout).catch(() => null)
+            ]);
+            const bills = billsFrom(billsRes);
+            const serverOk = Array.isArray(bills) || Array.isArray(customers);
+            if (!serverOk) return false;
+
+            if (pricing && typeof window.applyPricingSettings === 'function') window.applyPricingSettings(pricing);
+            let billsChanged = false;
+            if (bills) {
+                if (Array.isArray(billsRes.ids)) {
+                    billsChanged = mergeBillChanges(bills, billsRes.ids, knownBillIds);
+                } else {
+                    const billsHash = JSON.stringify(bills.map(b => ({ inv: b.inv, updated: b.updatedAt || b.lastUpdatedAt || '' })));
+                    if (billsHash !== lastBillsHash) { BILLS.length = 0; BILLS.push(...bills); invalidateBillsIndex(); billsChanged = true; }
+                    lastBillsHash = billsHash;
+                }
+                if (billsRes.nextSince) billsCursor = billsRes.nextSince;
+            }
+            const currentHash = computeSyncSnapshotHash(customers, staff, expenses, inventory, activity, storeSettings, payments);
+            if (lastSyncHash !== currentHash) {
+                if (Array.isArray(customers)) { CUSTOMERS.length = 0; CUSTOMERS.push(...customers); saveOfflineCustomers(); }
+                if (Array.isArray(staff)) { STAFF.length = 0; STAFF.push(...staff); saveOfflineStaff(); }
+                if (Array.isArray(expenses)) { EXPENSE_ENTRIES.length = 0; EXPENSE_ENTRIES.push(...expenses); }
+                if (Array.isArray(payments)) {
+                    window.CUSTOMER_PAYMENTS = groupPaymentsByCustomer(payments);
+                    try { localStorage.setItem('fp_customer_payments', JSON.stringify(window.CUSTOMER_PAYMENTS)); } catch(e) {}
+                }
+                if (storeSettings) { STORE_SETTINGS = { ...STORE_SETTINGS, ...storeSettings }; populateSettingsUI(); }
+                if (Array.isArray(inventory)) { INVENTORY_ITEMS.length = 0; INVENTORY_ITEMS.push(...inventory); }
+                if (Array.isArray(activity) && activity.length) { ACTIVITY_LOG.length = 0; ACTIVITY_LOG.push(...activity); }
+            }
+            if (billsChanged || lastSyncHash !== currentHash) renderActivePageViews();
+            lastSyncHash = currentHash;
+            return true;
+        };
+
+        const runCycle = async (opts = {}) => {
             if (isAutoSyncing) return;
             // Nothing to sync while logged out — and every /api/* call would
             // just 401 — so skip the cycle entirely until a session exists.
@@ -3982,79 +4037,100 @@
             // Skip while the tab is in the background — nothing is watching it,
             // and it just burns battery/data. visibilitychange (below) runs a
             // cycle immediately when the tab comes back, so nothing is missed.
-            if (document.hidden) {
+            if (document.hidden && !opts.force) {
                 scheduleNext(20000);
                 return;
             }
             isAutoSyncing = true;
             try {
                 // Drain any writes that failed earlier (or were made while offline)
-                await flushOutbox();
+                const replayedOutbox = await flushOutbox();
                 const syncTimeout = { timeoutMs: 8000 };
-                // Bills is usually the largest payload, so it gets a longer
-                // timeout than the other endpoints' shared 8000ms budget.
                 const billsTimeout = { timeoutMs: 45000 };
-                // Same web-mode skip as loadServerData: no staff/expenses/
-                // inventory/reports pages exist there, so don't poll them.
                 const webMode = isWebMode();
-                // No cursor yet (first load failed, or older server): full list as before.
-                const billsPath = billsCursor ? '/bills?since=' + encodeURIComponent(billsCursor) : '/bills?withCursor=1';
-                const knownBillIds = new Set(BILLS.filter(b => b._id).map(b => String(b._id)));
-                const [billsRes, customers, staff, expenses, inventory, activity, storeSettings, payments, pricing] = await Promise.all([
-                    apiGet(billsPath, billsTimeout).catch(() => null),
-                    apiGet('/customers', syncTimeout).catch(() => null),
-                    webMode ? Promise.resolve(null) : apiGet('/staff', syncTimeout).catch(() => null),
-                    webMode ? Promise.resolve(null) : apiGet('/expenses', syncTimeout).catch(() => null),
-                    webMode ? Promise.resolve(null) : apiGet('/inventory', syncTimeout).catch(() => null),
-                    webMode ? Promise.resolve(null) : apiGet('/activity', syncTimeout).catch(() => null),
-                    apiGet('/settings/store_settings', syncTimeout).catch(() => null),
-                    apiGet('/payments', syncTimeout).catch(() => null),
-                    apiGet('/settings/pricing_db', syncTimeout).catch(() => null)
-                ]);
-                const bills = billsFrom(billsRes);
+                const isAdmin = CURRENT_USER.role === 'admin';
 
-                const serverOk = Array.isArray(bills) || Array.isArray(customers);
-                if (serverOk && !window._serverAvailable) {
-                    window._serverAvailable = true;
-                    console.log('Server connection restored!');
-                    lastSyncHash = ''; // Force redraw on connection restore
-                    lastBillsHash = '';
-                } else if (!serverOk && window._serverAvailable) {
-                    window._serverAvailable = false;
-                }
+                syncCycleCounter++;
+                const forceFull = Boolean(opts.forceFull) || !window._serverAvailable || (syncCycleCounter % 10 === 0);
 
-                if (serverOk) {
-                    // Admin price edits reach every open device without a reload
-                    if (pricing && typeof window.applyPricingSettings === 'function') window.applyPricingSettings(pricing);
-                    let billsChanged = false;
-                    if (bills) {
-                        if (Array.isArray(billsRes.ids)) {
-                            billsChanged = mergeBillChanges(bills, billsRes.ids, knownBillIds);
-                        } else {
-                            // Full list: same refill-on-change as before
-                            const billsHash = JSON.stringify(bills.map(b => ({ inv: b.inv, updated: b.updatedAt || b.lastUpdatedAt || '' })));
-                            if (billsHash !== lastBillsHash) { BILLS.length = 0; BILLS.push(...bills); invalidateBillsIndex(); billsChanged = true; }
-                            lastBillsHash = billsHash;
-                        }
-                        if (billsRes.nextSince) billsCursor = billsRes.nextSince;
+                // Fast path: 1 lightweight /api/sync/state digest check (~400 bytes)
+                const syncState = await apiGet('/sync/state' + (webMode ? '?webMode=1' : ''), syncTimeout).catch(() => null);
+
+                if (syncState && typeof syncState === 'object' && !syncState.error && lastServerStateHashes && !forceFull) {
+                    if (!window._serverAvailable) {
+                        window._serverAvailable = true;
+                        console.log('Server connection restored!');
                     }
-                    const currentHash = computeSyncSnapshotHash(customers, staff, expenses, inventory, activity, storeSettings, payments);
 
-                    if (lastSyncHash !== currentHash) {
-                        console.log('Change detected in auto-sync. Redrawing active views...');
-                        if (Array.isArray(customers)) { CUSTOMERS.length = 0; CUSTOMERS.push(...customers); saveOfflineCustomers(); }
-                        if (Array.isArray(staff)) { STAFF.length = 0; STAFF.push(...staff); saveOfflineStaff(); }
-                        if (Array.isArray(expenses)) { EXPENSE_ENTRIES.length = 0; EXPENSE_ENTRIES.push(...expenses); }
+                    const prev = lastServerStateHashes;
+                    const changed = {
+                        bills: replayedOutbox || syncState.bills !== prev.bills,
+                        customers: syncState.customers !== prev.customers,
+                        payments: syncState.payments !== prev.payments,
+                        storeSettings: syncState.storeSettings !== prev.storeSettings,
+                        pricing: syncState.pricing !== prev.pricing,
+                        staff: !webMode && isAdmin && syncState.staff !== undefined && syncState.staff !== prev.staff,
+                        expenses: !webMode && syncState.expenses !== undefined && syncState.expenses !== prev.expenses,
+                        inventory: !webMode && syncState.inventory !== undefined && syncState.inventory !== prev.inventory,
+                        activity: !webMode && syncState.activity !== undefined && syncState.activity !== prev.activity
+                    };
+
+                    const anyChanged = Object.values(changed).some(Boolean);
+                    if (anyChanged) {
+                        const billsPath = billsCursor ? '/bills?since=' + encodeURIComponent(billsCursor) : '/bills?withCursor=1';
+                        const knownBillIds = new Set(BILLS.filter(b => b._id).map(b => String(b._id)));
+                        const [billsRes, customers, staff, expenses, inventory, activity, storeSettings, payments, pricing] = await Promise.all([
+                            changed.bills ? apiGet(billsPath, billsTimeout).catch(() => null) : Promise.resolve(null),
+                            changed.customers ? apiGet('/customers', syncTimeout).catch(() => null) : Promise.resolve(null),
+                            changed.staff ? apiGet('/staff', syncTimeout).catch(() => null) : Promise.resolve(null),
+                            changed.expenses ? apiGet('/expenses', syncTimeout).catch(() => null) : Promise.resolve(null),
+                            changed.inventory ? apiGet('/inventory', syncTimeout).catch(() => null) : Promise.resolve(null),
+                            changed.activity ? apiGet('/activity', syncTimeout).catch(() => null) : Promise.resolve(null),
+                            changed.storeSettings ? apiGet('/settings/store_settings', syncTimeout).catch(() => null) : Promise.resolve(null),
+                            changed.payments ? apiGet('/payments', syncTimeout).catch(() => null) : Promise.resolve(null),
+                            changed.pricing ? apiGet('/settings/pricing_db', syncTimeout).catch(() => null) : Promise.resolve(null)
+                        ]);
+
+                        let shouldRender = false;
+                        const bills = billsFrom(billsRes);
+                        if (bills) {
+                            if (Array.isArray(billsRes.ids)) {
+                                if (mergeBillChanges(bills, billsRes.ids, knownBillIds)) shouldRender = true;
+                            } else {
+                                const billsHash = JSON.stringify(bills.map(b => ({ inv: b.inv, updated: b.updatedAt || b.lastUpdatedAt || '' })));
+                                if (billsHash !== lastBillsHash) { BILLS.length = 0; BILLS.push(...bills); invalidateBillsIndex(); shouldRender = true; }
+                                lastBillsHash = billsHash;
+                            }
+                            if (billsRes.nextSince) billsCursor = billsRes.nextSince;
+                        }
+                        if (Array.isArray(customers)) { CUSTOMERS.length = 0; CUSTOMERS.push(...customers); saveOfflineCustomers(); shouldRender = true; }
+                        if (Array.isArray(staff)) { STAFF.length = 0; STAFF.push(...staff); saveOfflineStaff(); shouldRender = true; }
+                        if (Array.isArray(expenses)) { EXPENSE_ENTRIES.length = 0; EXPENSE_ENTRIES.push(...expenses); shouldRender = true; }
                         if (Array.isArray(payments)) {
                             window.CUSTOMER_PAYMENTS = groupPaymentsByCustomer(payments);
                             try { localStorage.setItem('fp_customer_payments', JSON.stringify(window.CUSTOMER_PAYMENTS)); } catch(e) {}
+                            shouldRender = true;
                         }
-                        if (storeSettings) { STORE_SETTINGS = { ...STORE_SETTINGS, ...storeSettings }; populateSettingsUI(); }
-                        if (Array.isArray(inventory)) { INVENTORY_ITEMS.length = 0; INVENTORY_ITEMS.push(...inventory); }
-                        if (Array.isArray(activity) && activity.length) { ACTIVITY_LOG.length = 0; ACTIVITY_LOG.push(...activity); }
+                        if (storeSettings) { STORE_SETTINGS = { ...STORE_SETTINGS, ...storeSettings }; populateSettingsUI(); shouldRender = true; }
+                        if (Array.isArray(inventory)) { INVENTORY_ITEMS.length = 0; INVENTORY_ITEMS.push(...inventory); shouldRender = true; }
+                        if (Array.isArray(activity) && activity.length) { ACTIVITY_LOG.length = 0; ACTIVITY_LOG.push(...activity); shouldRender = true; }
+                        if (pricing && typeof window.applyPricingSettings === 'function') window.applyPricingSettings(pricing);
+
+                        if (shouldRender) renderActivePageViews();
                     }
-                    if (billsChanged || lastSyncHash !== currentHash) renderActivePageViews();
-                    lastSyncHash = currentHash;
+                    lastServerStateHashes = syncState;
+                } else {
+                    // Initial baseline, periodic full-reconciliation fallback, offline recovery, or legacy server fallback
+                    const serverOk = await runFullReconciliation(webMode, isAdmin, syncTimeout, billsTimeout);
+                    if (serverOk && !window._serverAvailable) {
+                        window._serverAvailable = true;
+                        console.log('Server connection restored!');
+                    } else if (!serverOk && window._serverAvailable) {
+                        window._serverAvailable = false;
+                    }
+                    if (syncState && typeof syncState === 'object' && !syncState.error) {
+                        lastServerStateHashes = syncState;
+                    }
                 }
             } catch(e) {
                 if (window._serverAvailable) {
@@ -4068,18 +4144,21 @@
             }
         };
 
-        // Run a cycle right away when the tab regains visibility, instead of
-        // waiting out whatever's left of the current interval.
+        // Run a cycle right away when the tab regains visibility or network comes back online
         document.addEventListener('visibilitychange', () => {
             if (!document.hidden) runCycle();
         });
+        window.addEventListener('online', () => {
+            if (CURRENT_USER) runCycle({ forceFull: true });
+        });
+        window._runAutoSyncNow = () => runCycle();
 
         // Delay initial poll to the regular 20s cadence (initial data was just loaded
         // by loadAppData()). If offline writes remain in the outbox from a previous
         // session, flush them immediately without re-downloading all collections.
         if (CURRENT_USER && loadOutbox().length > 0) {
             flushOutbox().then(didSync => {
-                if (didSync) runCycle();
+                if (didSync) runCycle({ forceFull: true });
             }).catch(() => {});
         }
         scheduleNext(CURRENT_USER ? 20000 : 10000);

@@ -2,6 +2,7 @@ require('dotenv').config();
 const express = require('express');
 const mongoose = require('mongoose');
 const cors = require('cors');
+const crypto = require('crypto');
 const path = require('path');
 const bcrypt = require('bcryptjs');
 const cookieParser = require('cookie-parser');
@@ -238,6 +239,78 @@ async function maybeRollbackCounter(inv) {
     }
 }
 
+function hashDigestList(rows, mapFn) {
+    const h = crypto.createHash('sha1');
+    for (let i = 0; i < rows.length; i++) {
+        h.update(mapFn(rows[i]));
+        h.update('\n');
+    }
+    return `${rows.length}:${h.digest('hex').slice(0, 16)}`;
+}
+
+async function computeSyncState({ webMode = false, isAdmin = true } = {}) {
+    const tasks = [
+        Bill.find({}, { _id: 1, updatedAt: 1, lastUpdatedAt: 1, total: 1, paid: 1, status: 1 }).sort({ _id: 1 }).lean(),
+        Customer.find({}, { _id: 1, updatedAt: 1, name: 1, phone: 1, archived: 1 }).sort({ _id: 1 }).lean(),
+        Payment.find({}, { _id: 1, updatedAt: 1, amount: 1, date: 1, customerName: 1 }).sort({ _id: 1 }).lean(),
+        Settings.find({ key: { $in: ['store_settings', 'pricing_db'] } }, { key: 1, updatedAt: 1, value: 1 }).lean(),
+        (!webMode && isAdmin)
+            ? Staff.find({}, { _id: 1, updatedAt: 1, active: 1, role: 1, stats: 1 }).sort({ _id: 1 }).lean()
+            : Promise.resolve(null),
+        !webMode
+            ? Expense.find({}, { _id: 1, updatedAt: 1, amount: 1, date: 1 }).sort({ _id: 1 }).lean()
+            : Promise.resolve(null),
+        !webMode
+            ? Inventory.find({}, { _id: 1, updatedAt: 1, qty: 1, cost: 1, name: 1 }).sort({ _id: 1 }).lean()
+            : Promise.resolve(null),
+        !webMode
+            ? Activity.find({}, { _id: 1, createdAt: 1 }).sort({ createdAt: -1 }).limit(200).lean()
+            : Promise.resolve(null)
+    ];
+
+    const [bills, customers, payments, settingsDocs, staff, expenses, inventory, activity] = await Promise.all(tasks);
+
+    const storeDoc = settingsDocs.find(d => d.key === 'store_settings');
+    const pricingDoc = settingsDocs.find(d => d.key === 'pricing_db');
+    const hashSetting = (doc) => {
+        if (!doc) return 'none';
+        return crypto.createHash('sha1')
+            .update(String(doc.updatedAt || ''))
+            .update(JSON.stringify(doc.value || null))
+            .digest('hex').slice(0, 16);
+    };
+
+    const state = {
+        bills: hashDigestList(bills, b => `${b._id}|${b.updatedAt ? new Date(b.updatedAt).getTime() : ''}|${b.lastUpdatedAt || ''}|${b.total || 0}|${b.paid || 0}|${b.status || ''}`),
+        customers: hashDigestList(customers, c => `${c._id}|${c.updatedAt ? new Date(c.updatedAt).getTime() : ''}|${c.name || ''}|${c.phone || ''}|${c.archived ? 1 : 0}`),
+        payments: hashDigestList(payments, p => `${p._id}|${p.updatedAt ? new Date(p.updatedAt).getTime() : ''}|${p.amount || 0}|${p.date || ''}|${p.customerName || ''}`),
+        storeSettings: hashSetting(storeDoc),
+        pricing: hashSetting(pricingDoc)
+    };
+    if (staff !== null) {
+        state.staff = hashDigestList(staff, s => `${s._id}|${s.updatedAt ? new Date(s.updatedAt).getTime() : ''}|${s.active !== false ? 1 : 0}|${s.role || ''}|${JSON.stringify(s.stats || {})}`);
+    }
+    if (expenses !== null) {
+        state.expenses = hashDigestList(expenses, e => `${e._id}|${e.updatedAt ? new Date(e.updatedAt).getTime() : ''}|${e.amount || 0}|${e.date || ''}`);
+    }
+    if (inventory !== null) {
+        state.inventory = hashDigestList(inventory, i => `${i._id}|${i.updatedAt ? new Date(i.updatedAt).getTime() : ''}|${i.qty || 0}|${i.cost || 0}|${i.name || ''}`);
+    }
+    if (activity !== null) {
+        state.activity = hashDigestList(activity, a => `${a._id}|${a.createdAt ? new Date(a.createdAt).getTime() : ''}`);
+    }
+    return state;
+}
+
+app.get('/api/sync/state', async (req, res) => {
+    try {
+        const webMode = req.query.webMode === '1' || req.query.webMode === 'true';
+        const isAdmin = Boolean(req.user && req.user.role === 'admin');
+        const state = await computeSyncState({ webMode, isAdmin });
+        res.json(state);
+    } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 // ============ BILLS ============
 app.get('/api/bills', async (req, res) => {
     try {
@@ -255,7 +328,14 @@ app.get('/api/bills', async (req, res) => {
             ]);
             return res.json({ bills, ids: ids.map(b => String(b._id)), nextSince });
         }
-        const bills = await Bill.find().sort({ createdAt: -1 }).lean();
+        const billsPromise = Bill.find().sort({ createdAt: -1 }).lean();
+        if (req.query.includeSyncState === '1') {
+            const webMode = req.query.webMode === '1' || req.query.webMode === 'true';
+            const isAdmin = Boolean(req.user && req.user.role === 'admin');
+            const [bills, syncState] = await Promise.all([billsPromise, computeSyncState({ webMode, isAdmin })]);
+            return res.json({ bills, nextSince, syncState });
+        }
+        const bills = await billsPromise;
         res.json(req.query.withCursor ? { bills, nextSince } : bills);
     } catch (e) { res.status(500).json({ error: e.message }); }
 });
